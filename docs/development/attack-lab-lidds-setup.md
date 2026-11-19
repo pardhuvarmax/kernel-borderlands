@@ -2,8 +2,9 @@
 
 Status: **12 of 15 scenarios build cleanly (victim+normal+exploit, or normal+exploit
 where the scenario has no victim image); 2 blocked (`ubuntu:13.04`); 1 (`CVE-2020-23839`) is missing
-its victim image (see "Correction 2026-11-19" below). One pilot capture (n=1, see
-"Pilot run 2026-11-19" below); no full run yet.
+its victim image (see "Correction 2026-11-19" below). Pilot captures on 2026-11-19 (n = 1 to 2 per
+scenario; see "Pilot run" and "Pilot detection view" below): 11 of the 13 buildable scenarios have a valid
+attack execution; no repeated (10 + 10) run yet.
 `kbvm` is currently host-only/isolated (verified from the host: only route is
 `192.168.56.0/24`, no default route, Tailscale unreachable) — see "Next steps" below for
 what's still needed before a real run.**
@@ -321,6 +322,41 @@ checks get done next time.
    `victim_*`); only this one differed. Repaired offline through a derived image: Selenium 3.141.0 and
    `urllib3` 1.23 copied from a Debian image (Selenium 3.141 breaks on `urllib3` 2.x), and the Alpine
    Chromium path (`/usr/bin/chromium-browser`, not `/usr/bin/chromium`) set in `exploit.py`.
+
+## Pilot detection view, 2026-11-19 (descriptive; n = 1 to 2 per scenario, one seed, observe-only)
+
+Eleven of the thirteen buildable scenarios produced at least one valid attack execution (`attack_ok`):
+CVE-2012-2122, CVE-2017-12635_6, CVE-2017-7529, CVE-2018-3760, CVE-2019-5418, CVE-2020-9484, CWE-89, EPS_CWE-434,
+Juice-Shop, PHP_CWE-434, ZipSlip. CVE-2020-13942 (the exploit crashed again with a fixed 120 s recording) and
+CVE-2020-23839 (the reverse-shell step stalls) produced none. 14 of 23 exploit executions are valid.
+The view below uses only the victim-container process family (labels `pids`) inside the labelled window, from
+the `process_state` snapshots; the lab's own processes (`sudo`, `python3`, `sshd`) are excluded. The script is
+`lidds_kb_view.py` in `~/kb-lidds-pilot-20261119` (not in the repo). Corpora: `~/kb-lidds-pilot-20261119/
+clone-corpora` (399 MB, not in the repo).
+
+**OBSERVED, by what the attack left in the victim's process telemetry (processes first seen after the exact
+exploit step):**
+- *Visible and scored:* **CVE-2017-12635_6** (CouchDB, full chain): 184 new processes, 93 at SUSPICIOUS or
+  higher, `bash` and `child_setup` at BORDERLANDS, first 1.8 s after the step; the normal run had 5 SUSPICIOUS
+  and no BORDERLANDS. The only clear separation of attack from normal in this pilot (one pair).
+  **PHP_CWE-434:** one of two runs had a new `sh` at SUSPICIOUS 3.9 s after the step, the other none.
+- *Visible as new processes but never scored (all SAFE):* **CVE-2020-9484** (Tomcat RCE: `bash`, `cat`,
+  `whoami`, both runs), **EPS_CWE-434** (84 new processes: ghostscript, `pstoedit`, `wget`), **CVE-2017-7529**
+  (`bash`). KB saw the processes and did not flag them.
+- *No new victim process at all:* **CVE-2012-2122** (MySQL auth bypass), **CVE-2018-3760** and **CVE-2019-5418**
+  (Rails), **Juice-Shop** (SQL injection). Nothing in the process telemetry to score; these are the plan's
+  "attacks with no kernel-visible step" candidates (not tested beyond this).
+- *Flagged, but the normal run is flagged too:* **CVE-2020-9484**, **ZipSlip** (JVM), **CVE-2018-3760**
+  (Node.js), **CVE-2019-5418** (Ruby), and the DVWA scenarios (`apache2`: 10 to 22 victim processes at
+  BORDERLANDS in the *normal* runs). Server runtimes reach BORDERLANDS on their own (`dim_memory` around 90,
+  executable anonymous memory), so "the victim reached BORDERLANDS" is not evidence of an attack here and is a
+  false-alarm pattern to quantify. The "first SUSPICIOUS+ after the step" is about 0 s for these only because
+  the processes were already flagged before the step.
+
+**NOT DEMONSTRATED:** a detection rate or a false-alarm rate (too few runs); what rules or containment would
+have done (this view is the process zones, not the audit log, which exported in the later corpora and was not
+read); anything about CVE-2020-13942 and CVE-2020-23839, or the two `ubuntu:13.04` scenarios. **INFERRED:**
+the JVM/Apache/Node/Ruby BORDERLANDS comes from their JIT/executable-memory behaviour; not isolated by a test.
 
 ## Documentation consulted
 
