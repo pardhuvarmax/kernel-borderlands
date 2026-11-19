@@ -267,6 +267,12 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--allow-containment", action="store_true",
                     help="record even though kbd applies automatic containment (labelled in the manifest)")
+    ap.add_argument("--allow-partial-exit-state", action="store_true",
+                    help="record even though the sensor does not publish exit snapshots for every process "
+                         "(KB_SENSOR_EXIT_STATE != all); the manifest says which mode was in effect")
+    ap.add_argument("--allow-no-bytes-sent", action="store_true",
+                    help="record even though the sensor is not counting bytes sent (KB_BYTES_SENT=1 missing); "
+                         "bytes_sent_kib is then absent from the whole corpus")
     a = ap.parse_args()
 
     available = list_scenarios(a.lidds)
@@ -306,6 +312,27 @@ def main():
         print("refusing to run: kbd is not in observe-only mode (KB_OBSERVE_ONLY=1); see runner.py's "
               "message for how to set it, or pass --allow-containment", file=sys.stderr)
         return 2
+    exit_state = runner.sensor_exit_state()
+    if exit_state != "all" and not a.allow_partial_exit_state:
+        print("refusing to run: the sensor's KB_SENSOR_EXIT_STATE is "
+              + (repr(exit_state) if exit_state else "unknown") + ", not 'all'. In the default mode the sensor "
+              "drops the final state of benign low-score processes, so short-lived processes (a one-second "
+              "shell an exploit spawns) can be missing and the corpus is not comparable with runs captured "
+              "with 'all'. Set it for the capture (and remove it afterwards):\n"
+              "    sudo systemctl edit kb-sensor     # [Service]  Environment=KB_SENSOR_EXIT_STATE=all\n"
+              "    sudo systemctl restart kb-sensor\n"
+              "or pass --allow-partial-exit-state to record anyway.", file=sys.stderr)
+        return 2
+    bytes_sent = runner.sensor_bytes_sent()
+    if bytes_sent is not True and not a.allow_no_bytes_sent:
+        print("refusing to run: the sensor is not counting bytes sent"
+              + (" (could not determine it)" if bytes_sent is None else "") + ". The byte-counting hook is off "
+              "by default (KB_BYTES_SENT=1 loads it); without it the corpus has no bytes_sent_kib, the signal "
+              "that separates a real transfer from none. Set it for the capture (and remove it afterwards):\n"
+              "    sudo systemctl edit kb-sensor     # [Service]  Environment=KB_BYTES_SENT=1\n"
+              "    sudo systemctl restart kb-sensor\n"
+              "or pass --allow-no-bytes-sent to record without it.", file=sys.stderr)
+        return 2
 
     from capture import Capture
     run_id = time.strftime("%Y%m%dT%H%M%S")
@@ -332,6 +359,8 @@ def main():
         "docker_version": docker(["version", "--format", "{{.Server.Version}}"]).strip(),
         "kbd_stats_before": runner.kbd_stats(a.socket),
         "containment_active": observe_only is not True,
+        "sensor_exit_state": exit_state,
+        "sensor_bytes_sent": bytes_sent,
         "started_wall_ns": time.time_ns(),
     }
     executions = []
@@ -344,14 +373,22 @@ def main():
             watcher = ContainerWatcher(pre, a.victim_match)
             watcher.start()
             start_ns = time.time_ns()
-            proc = subprocess.Popen(cmd, cwd=os.path.join(a.lidds, "scenarios", scenario),
-                                    start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # LID-DS's own output goes to a per-execution log next to the corpus: a hang (for example a
+            # runtime `docker pull` that cannot work on an isolated VM) is otherwise impossible to diagnose.
+            main_log = os.path.join(root, f"{scenario}_{mode}_{rep}.main.log")
+            with open(main_log, "w") as logf:
+                proc = subprocess.Popen(cmd, cwd=os.path.join(a.lidds, "scenarios", scenario),
+                                        start_new_session=True, stdout=logf, stderr=subprocess.STDOUT)
             timed_out = False
             try:
                 proc.wait(timeout=a.timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                subprocess.run(["sudo", "-n", "kill", "-9", f"-{proc.pid}"], capture_output=True)
+                print(f"  timed out after {a.timeout:.0f}s; killing the process group (see {main_log})",
+                      file=sys.stderr, flush=True)
+                # `--` is required: without it kill reads -<pgid> as an option and kills nothing,
+                # and proc.wait() below then blocks forever.
+                subprocess.run(["sudo", "-n", "kill", "-9", "--", f"-{proc.pid}"], capture_output=True)
                 proc.wait()
             end_ns = time.time_ns()
             time.sleep(1.0)

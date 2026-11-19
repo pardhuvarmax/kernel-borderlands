@@ -1,7 +1,8 @@
 # LID-DS 2021 Setup Notes (Tier 3, Attack Lab Plan) — 2026-11-02, updated 2026-11-03
 
 Status: **13 of 15 scenarios build cleanly (victim+normal+exploit, or normal+exploit
-where the scenario has no victim image); 2 blocked (`ubuntu:13.04`). No capture run yet.
+where the scenario has no victim image); 2 blocked (`ubuntu:13.04`). One pilot capture (n=1, see
+"Pilot run 2026-11-19" below); no full run yet.
 `kbvm` is currently host-only/isolated (verified from the host: only route is
 `192.168.56.0/24`, no default route, Tailscale unreachable) — see "Next steps" below for
 what's still needed before a real run.**
@@ -179,6 +180,61 @@ freeze, since free space wasn't checked at the time, but worth monitoring going 
 5. Carry both substitution caveats into any paper/report text that cites LID-DS as the
    reproduced benchmark: Chrome→Chromium (blocker #3) and ZipSlip's synthetic
    filesplits data replacing the now-discontinued Wikipedia abstract dump (blocker #4).
+
+## Pilot run 2026-11-19 (CVE-2020-9484 Tomcat, 1 repeat, observe-only)
+
+First real-exploit LID-DS capture. **n = 1 pair, one seed: a pilot of the pipeline, not a detection
+result.** It ran on a throwaway linked clone of kbvm (4 vCPU, 8 GB, host-only `192.168.56.51`, no
+default route, Tailscale off), never on the shared kbvm. `kbd` ran with `KB_OBSERVE_ONLY=1` and the
+sensor with `KB_SENSOR_EXIT_STATE=all` and `KB_BYTES_SENT=1` (settings on the clone only; `kbd`/sensor
+binaries unchanged from kbvm, hashes `48aeeeb82ee96926` / `1f3654f38ec1519e`, kernel 6.8.0-147).
+Corpus `20261119T123251`: 9,615 events, 0 stream gaps, both executions with a victim identified,
+schema 7. Kept locally in `~/kb-lidds-pilot-20261119` (not in the repo).
+
+**Pipeline findings (all fixed or recorded):**
+1. **LID-DS pulls `itsthenetwork/alpine-tcpdump` from Docker Hub at run time.** `build_images.sh` builds
+   only the three scenario images, so on an isolated VM the pull hangs until the runner's limit (first
+   attempt: 900 s, no output). Fixed without any download: a local image of that name built `FROM
+   scratch` from the VM's own Ubuntu `tcpdump` binary and its libraries (recipe in
+   `~/kb-lidds-pilot-20261119/tcpdump-image.Dockerfile`). Deviation: the side-recorded `.pcap` comes from
+   a different tcpdump build; KB does not read it.
+2. **The pcap link type matters.** Current `tcpdump -i any` writes `LINUX_SLL2` (276), which LID-DS's old
+   `scapy` cannot read; its attack-time post-processing then never finishes. The image must pass
+   `-y LINUX_SLL` (link type 113, verified in the pcap header). With it, post-processing ends in ~4 s.
+3. **`lidds_runner.py` bugs, fixed (this commit):** the timeout path ran `sudo kill -9 -<pgid>` without
+   `--`, so `kill` read the group id as an option, killed nothing and `proc.wait()` blocked forever;
+   and `main.py`'s output went to `/dev/null`, which made the hang undiagnosable. It now uses `--` and
+   writes `<scenario>_<mode>_<rep>.main.log` into the corpus directory. The runner also now refuses to
+   start unless the sensor has `KB_SENSOR_EXIT_STATE=all` and `KB_BYTES_SENT=1` (as `runner.py` does)
+   and records both in the manifest, with `--allow-partial-exit-state` / `--allow-no-bytes-sent`
+   overrides. Tests: 14 pass (3 new).
+4. **`kbctl audit export` fails once the audit log exceeds 4 MiB** (`ResourceExhausted: received
+   message larger than max (5215879 vs. 4194304)`), so `audit_export_ok` is false in this corpus and any
+   rule or containment decision outside the `process_state` snapshots is not visible. A client-side
+   gRPC receive limit in `kbctl`, not caused by the run; it will affect any long capture. **Open.**
+5. `kbd_stats` in the manifest records `{'error': 'AttributeError'}` (the Python protobuf stubs in
+   `kb-aads/comms` lack the message `runner.kbd_stats` uses). Informational only. **Open.**
+6. **Label precision:** the runner sets `first_malicious_ns` to the exploit container's start; LID-DS's
+   own log has the exact moment (`Executing the exploit step attack now at <epoch>`), about 20 s later.
+   Parsing it from the saved `main.log` would tighten time-to-detect. **Open.**
+
+**What the telemetry shows (OBSERVED, one pair):**
+- The exploit worked: a reverse shell was received, `whoami` returned `root`, `/etc/passwd` was read.
+- The chain is in the process telemetry: `catalina.sh` -> `bash` -> `bash` (connect to port 4444,
+  `dest_class 2`) -> `whoami`, `cat`. Each of those processes stayed **SAFE** (composite 1.0–2.5), one
+  exit snapshot each; `seq_shell_then_connect` was not set on them.
+- The only victim-container processes that reached BORDERLANDS were Tomcat's JVM threads
+  (`dim_memory` 90, JIT executable memory), in **both** the normal and the exploit execution, so that
+  signal does not separate them (a JVM false-positive pattern to check on more runs).
+- `bytes_sent_kib` is populated and non-trivial for normal Tomcat traffic (the JVM thread sent ~1.7 MiB
+  during the normal execution), so the real-byte feature has signal on LID-DS, unlike the scripted lab.
+- The capture is host-wide: most SUSPICIOUS/BORDERLANDS events in each window are the lab's own
+  processes (`sudo`, `python3`, `sshd`, `gnome-shell`), i.e. the background noise `analyze.py` counts.
+
+**NOT DEMONSTRATED:** that KB misses this exploit in general (one run, one seed; rules that fire outside
+the snapshots are invisible without the audit export), the JVM false-positive rate, or anything about
+the other 12 scenarios. **INFERRED:** the shell chain stays SAFE because each process is short-lived and
+its network dimension is 15 on a single connect; not tested.
 
 ## Documentation consulted
 

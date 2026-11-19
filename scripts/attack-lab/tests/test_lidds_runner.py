@@ -109,3 +109,41 @@ def test_list_and_dry_run(tmp_path):
     r = subprocess.run([sys.executable, os.path.join(LAB, "lidds_runner.py"), "--lidds", root,
                         "--scenarios", "ZipSlip", "--repeats", "2", "--dry-run"], capture_output=True, text=True)
     assert r.returncode == 0 and "4 executions" in r.stdout and "main.py 1 -1 1" in r.stdout
+
+
+def _guard_env(monkeypatch, tmp_path, exit_state="all", bytes_sent=True, extra=()):
+    """Run lidds_runner.main() past the root/sudo checks with the sensor state faked."""
+    root = fake_lidds(tmp_path)
+    real_run = lr.subprocess.run
+
+    class _Ok:
+        returncode = 0
+
+    monkeypatch.setattr(lr.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(lr.subprocess, "run",
+                        lambda cmd, *a, **k: _Ok() if list(cmd[:3]) == ["sudo", "-n", "true"] else real_run(cmd, *a, **k))
+    monkeypatch.setattr(lr.runner, "kbd_observe_only", lambda: True)
+    monkeypatch.setattr(lr.runner, "sensor_exit_state", lambda: exit_state)
+    monkeypatch.setattr(lr.runner, "sensor_bytes_sent", lambda: bytes_sent)
+    monkeypatch.setattr(sys, "argv", ["lidds_runner.py", "--lidds", root, "--scenarios", "ZipSlip", "--ack-isolated",
+                                      "--out", str(tmp_path / "corpus"), "--socket", str(tmp_path / "nosock"), *extra])
+
+
+def test_refuses_when_sensor_does_not_publish_every_exit(monkeypatch, tmp_path, capsys):
+    _guard_env(monkeypatch, tmp_path, exit_state="anomalous")
+    assert lr.main() == 2
+    assert "KB_SENSOR_EXIT_STATE" in capsys.readouterr().err
+
+
+def test_refuses_when_sensor_is_not_counting_bytes(monkeypatch, tmp_path, capsys):
+    _guard_env(monkeypatch, tmp_path, bytes_sent=False)
+    assert lr.main() == 2
+    assert "KB_BYTES_SENT=1" in capsys.readouterr().err
+
+
+def test_sensor_guards_can_be_overridden_and_then_get_past_them(monkeypatch, tmp_path, capsys):
+    _guard_env(monkeypatch, tmp_path, exit_state="anomalous", bytes_sent=None,
+               extra=("--allow-partial-exit-state", "--allow-no-bytes-sent"))
+    lr.main()  # proceeds to the capture socket, which does not exist here
+    err = capsys.readouterr().err
+    assert "KB_SENSOR_EXIT_STATE" not in err and "KB_BYTES_SENT" not in err
