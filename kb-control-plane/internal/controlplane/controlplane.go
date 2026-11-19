@@ -342,6 +342,7 @@ func (cp *ControlPlane) Start(httpAddr, grpcSocketPath string) error {
 	// deploy/ssh/sshd_config.d/kb-operator.conf.
 
 	// Use the listeners constructed in New() — do NOT call NewListener again.
+	go cp.logIngestSummaryLoop()
 	go func() {
 		if err := cp.telemetryListener.Listen(); err != nil {
 			log.Fatalf("[KB] IPC telemetry: %v", err)
@@ -1045,6 +1046,44 @@ func (cp *ControlPlane) noteFanoutDrop(counter *atomic.Uint64) {
 	since := ev + al - cp.fanoutDropReported.Swap(ev+al)
 	log.Printf("[KB] WARNING: event feed subscriber buffer full: %d dropped since the last warning (%d events, %d alerts since start); a slow consumer is losing data",
 		since, ev, al)
+}
+
+// ingestSummaryInterval is how often logIngestSummaryLoop considers writing its line.
+const ingestSummaryInterval = 60 * time.Second
+
+// logIngestSummaryLoop writes one line a minute, only when it differs from the previous one, with every counter that
+// says whether messages are being lost between the sensor and the feed. It exists so that a capture's journal can answer
+// "did kbd receive the transition?" (internal latency report, finding on missing zone transitions).
+func (cp *ControlPlane) logIngestSummaryLoop() {
+	t := time.NewTicker(ingestSummaryInterval)
+	defer t.Stop()
+	var last string
+	for {
+		select {
+		case <-cp.telemetryListener.Done:
+			return
+		case <-t.C:
+		}
+		if line := cp.ingestSummary(); line != last {
+			log.Printf("[KB] ingest: %s", line)
+			last = line
+		}
+	}
+}
+
+func (cp *ControlPlane) ingestSummary() string {
+	fs := ipc.ReadFrameStats()
+	stale, first := cp.TransitionCounters()
+	evDrops, alDrops := cp.FanoutDrops()
+	connects, disconnects := cp.telemetryListener.Connections()
+	failed := uint64(0)
+	for _, n := range fs.ParseFailed {
+		failed += n
+	}
+	return fmt.Sprintf("received state=%d transition=%d exit=%d netflow=%d counters=%d | discarded parse_failed=%d bad_magic=%d version_mismatch=%d stale_transitions=%d fanout_events=%d fanout_alerts=%d | first_sight_transitions=%d | sensor connects=%d disconnects=%d",
+		fs.Received[ipc.WireMsgProcessState], fs.Received[ipc.WireMsgZoneTransition], fs.Received[ipc.MsgTypeProcessExit],
+		fs.Received[ipc.WireMsgNetFlow], fs.Received[ipc.MsgTypeProcessCounters],
+		failed, fs.BadMagic, fs.VersionMismatch, stale, evDrops, alDrops, first, connects, disconnects)
 }
 
 // FanoutDrops returns the number of events and alerts discarded since start because a subscriber's buffer was full.

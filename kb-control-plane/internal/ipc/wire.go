@@ -289,39 +289,54 @@ func (r *Reader) ReadLoop() error {
         msgType := buf[3]
 
         if magic != WireMagic {
+            frameCounters.badMagic.Add(1)
             continue // not KB frame
         }
         if version != WireVersion {
+            frameCounters.versionMismatch.Add(1)
             return fmt.Errorf("wire version mismatch: got %d want %d", version, WireVersion)
         }
+        noteFrame(msgType)
 
         switch msgType {
         case WireMsgProcessState:
             if msg, err := parseProcessState(buf); err == nil {
                 r.handler.OnProcessState(msg)
+            } else {
+                noteParseFailed(msgType)
             }
         case WireMsgZoneTransition:
             if msg, err := parseZoneTransition(buf); err == nil {
                 r.handler.OnZoneTransition(msg)
+            } else {
+                noteParseFailed(msgType)
             }
         case MsgTypeProcessExit:
             if msg, err := parseProcessExit(buf); err == nil {
                 r.handler.OnProcessExit(msg)
+            } else {
+                noteParseFailed(msgType)
             }
         case WireMsgNetFlow:
             if msg, err := parseNetFlow(buf); err == nil {
                 r.handler.OnNetFlow(msg)
+            } else {
+                noteParseFailed(msgType)
             }
         case MsgTypeProcessCounters:
             if h, ok := r.handler.(ProcessCountersHandler); ok {
                 if msg, err := parseProcessCounters(buf); err == nil {
                     h.OnProcessCounters(msg)
+                } else {
+                    noteParseFailed(msgType)
                 }
             }
         case MsgTypeContainmentAck:
             if h, ok := r.handler.(ContainmentAckHandler); ok {
                 if msg, err := parseContainmentAck(buf); err == nil {
                     h.OnContainmentAck(msg)
+                } else {
+                    noteParseFailed(msgType)
                 }
             }
         }

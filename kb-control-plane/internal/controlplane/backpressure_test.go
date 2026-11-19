@@ -134,3 +134,14 @@ func TestStaleTransitionIsCounted(t *testing.T) {
 		t.Fatalf("stale transitions skipped = %d, want 1", stale)
 	}
 }
+
+// The ingest summary names every counter that says whether messages are lost between the sensor and the feed.
+func TestIngestSummaryNamesTheIntegrityCounters(t *testing.T) {
+	cp := newTestControlPlane(t)
+	s := cp.ingestSummary()
+	for _, want := range []string{"received state=", "transition=", "parse_failed=", "bad_magic=", "stale_transitions=", "fanout_events=", "first_sight_transitions=", "sensor connects="} {
+		if !strings.Contains(s, want) {
+			t.Errorf("ingest summary %q lacks %q", s, want)
+		}
+	}
+}

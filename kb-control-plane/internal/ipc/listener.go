@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 )
 
 type Listener struct {
@@ -17,6 +18,10 @@ type Listener struct {
 	Done  chan struct{}
 
 	handler MessageHandler // set by NewListener; dispatched per-conn by ReadLoop
+
+	// connects and disconnects count accepted connections and their closes, so a sensor that reconnects (and so
+	// loses whatever it produced while disconnected) leaves a trace. See Connections.
+	connects, disconnects atomic.Uint64
 
 	sensitivePathsMu sync.Mutex
 	sensitivePaths   []string // set via SetSensitivePaths, pushed to each newly-connected sensor
@@ -178,6 +183,7 @@ func (l *Listener) Listen() error {
 		l.mu.Lock()
 		l.conns[conn] = true
 		l.mu.Unlock()
+		l.connects.Add(1)
 
 		log.Printf("[IPC] sensor connected: %v", conn.RemoteAddr())
 		l.pushConnectTimeFrames(conn)
@@ -188,6 +194,7 @@ func (l *Listener) Listen() error {
 				delete(l.conns, c)
 				l.mu.Unlock()
 				c.Close()
+				l.disconnects.Add(1)
 				log.Printf("[IPC] sensor disconnected: %v", c.RemoteAddr())
 			}()
 			if err := NewReader(c, l.handler).ReadLoop(); err != nil {
@@ -195,6 +202,11 @@ func (l *Listener) Listen() error {
 			}
 		}(conn)
 	}
+}
+
+// Connections returns how many connections this listener has accepted and how many have closed since it started.
+func (l *Listener) Connections() (connects, disconnects uint64) {
+	return l.connects.Load(), l.disconnects.Load()
 }
 
 // pushConnectTimeFrames sends the operator-configured sensitive-paths and

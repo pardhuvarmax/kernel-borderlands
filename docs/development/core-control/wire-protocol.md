@@ -90,7 +90,7 @@ found desktop and system processes (gnome-shell, gnome-session, update-manager) 
 BORDERLANDS and whose transition messages were lost, so containing them would newly throttle real processes on a
 rules false positive. Reason: the attack-lab corpora contain flagged processes whose first state arrived with
 no preceding transition message; whether the sensor omitted it or the PID-reuse guard dropped it was not determined.
-`kbd` also counts transitions skipped by the PID-reuse guard (`TransitionCounters`) and events or alerts discarded
+`kbd` also counts every frame its reader receives per msg_type, frames discarded for a failed payload parse, a wrong magic number or a wrong version, and accepted and closed sensor connections (`ipc.ReadFrameStats`, `Listener.Connections`), and logs them in a `[KB] ingest:` line once a minute when it changed. It also counts transitions skipped by the PID-reuse guard (`TransitionCounters`) and events or alerts discarded
 because a feed subscriber's buffer was full (`FanoutDrops`), with a warning logged at most once per 10 s.
 
 ## msg_type = 4 — ProcessExit (sensor → kbd)
