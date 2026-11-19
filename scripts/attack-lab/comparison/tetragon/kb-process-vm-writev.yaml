@@ -1,0 +1,12 @@
+# DRAFT: observe cross-process memory writes (target pid is argument 0).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: kb-process-vm-writev
+spec:
+  kprobes:
+    - call: sys_process_vm_writev
+      syscall: true
+      args:
+        - index: 0
+          type: int

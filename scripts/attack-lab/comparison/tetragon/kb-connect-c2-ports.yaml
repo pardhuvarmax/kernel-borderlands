@@ -1,0 +1,21 @@
+# DRAFT: observe TCP connects to C2-style ports. VERIFY the DPort operator spelling for the installed version.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: kb-connect-c2-ports
+spec:
+  kprobes:
+    - call: tcp_connect
+      syscall: false
+      args:
+        - index: 0
+          type: sock
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: DPort
+              values:
+                - "4444"
+                - "8443"
+                - "1337"
+                - "31337"

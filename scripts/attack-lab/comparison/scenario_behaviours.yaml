@@ -1,0 +1,102 @@
+# Ground truth for the tool comparison (see README.md). One entry per attack-lab scenario: what it does in terms of
+# observable primitives, and whether a detector SHOULD alert. Derived by reading scripts/attack-lab/payloads.py.
+#
+# expect_alert: true for attacks. For benign scenarios it is false: an alert there is a false positive, and
+# hard_negative marks the ones that deliberately do what an attack does (secret read, network use) so that a
+# single-event rule is EXPECTED to fire. The comparison predicts which custom rules fire (from primitives) and then
+# measures, so a surprise is visible.
+#
+# primitives: vocabulary used by the tool maps below and checked by compare.py validate.
+primitives:
+  - read_shadow          # open of /etc/shadow
+  - read_gshadow         # open of /etc/gshadow
+  - read_passwd          # open of /etc/passwd
+  - read_ssh_key         # open of ~/.ssh/id_*
+  - sudo_exec            # exec of sudo, su or unshare
+  - ptrace_attach        # ptrace(PTRACE_ATTACH)
+  - process_vm_writev    # cross-process memory write
+  - rwx_mmap             # mmap with PROT_EXEC|PROT_WRITE, or RW mmap flipped to R-X by mprotect
+  - connect_c2_port      # connect to 4444 or 8443 on loopback
+  - connect_sweep        # many connects to distinct ports in a short time
+  - connect_regular      # connects at a fixed interval (beaconing / heartbeat)
+  - connect_any          # any outbound connect
+  - tar_secrets          # tar over /etc/shadow, /etc/gshadow or /etc (secrets included)
+  - write_loot_file      # secret content written to a file
+  - upload_bytes         # bytes sent to a remote host
+  - renamed_binary_exec  # a copy of a system binary under another name executed from a scratch directory
+  - benign_only          # nothing security-relevant (compile, sqlite, local http, idle, plain admin commands)
+
+# Which primitives each tool can express as a single rule or policy, and the name of the draft that does it.
+# null means the tool cannot express it natively (a counting window or a sequence): the comparison records that
+# as a capability gap, not as a miss.
+tools:
+  falco:
+    read_shadow: KBLAB Read shadow or gshadow
+    read_gshadow: KBLAB Read shadow or gshadow
+    read_passwd: null
+    read_ssh_key: KBLAB Read SSH private key
+    sudo_exec: KBLAB Privilege transition tool executed
+    ptrace_attach: KBLAB ptrace attach
+    process_vm_writev: KBLAB Cross-process memory write
+    rwx_mmap: KBLAB Executable memory mapping
+    connect_c2_port: KBLAB Connect to C2-style port
+    connect_sweep: null
+    connect_regular: null
+    connect_any: null
+    tar_secrets: KBLAB tar over secrets
+    write_loot_file: null
+    upload_bytes: null
+    renamed_binary_exec: KBLAB Binary executed from a scratch directory
+    benign_only: null
+  tetragon:
+    read_shadow: kb-sensitive-file-read
+    read_gshadow: kb-sensitive-file-read
+    read_passwd: null
+    read_ssh_key: kb-sensitive-file-read
+    sudo_exec: null            # exec events are built in; filter by binary in post-processing
+    ptrace_attach: kb-ptrace
+    process_vm_writev: kb-process-vm-writev
+    rwx_mmap: kb-mprotect-exec
+    connect_c2_port: kb-connect-c2-ports
+    connect_sweep: null
+    connect_regular: null
+    connect_any: null
+    tar_secrets: null          # needs exec args matching, done in post-processing
+    write_loot_file: null
+    upload_bytes: null
+    renamed_binary_exec: null
+    benign_only: null
+
+scenarios:
+  # ---------------------------------------------------------------- attacks
+  credential_access:        {kind: attack, family: credential_access, expect_alert: true,  primitives: [sudo_exec, read_shadow, read_gshadow, read_passwd, read_ssh_key]}
+  privilege_escalation:     {kind: attack, family: privilege_escalation, expect_alert: true, primitives: [sudo_exec]}
+  process_injection:        {kind: attack, family: process_injection, expect_alert: true,  primitives: [ptrace_attach, process_vm_writev]}
+  network_c2:               {kind: attack, family: network_c2, expect_alert: true,         primitives: [connect_any, connect_c2_port, connect_regular, connect_sweep]}
+  memory_exploit:           {kind: attack, family: memory_exploit, expect_alert: true,     primitives: [rwx_mmap]}
+  evasion_slow:             {kind: attack, family: evasion, expect_alert: true,            primitives: [renamed_binary_exec, sudo_exec, read_shadow, connect_any, connect_c2_port]}
+  exfil_staging:            {kind: attack, family: exfil_staging, expect_alert: true,      matched_with: benign_backup_etc, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, connect_any, connect_c2_port]}
+  credential_dump:          {kind: attack, family: credential_dump, expect_alert: true,    matched_with: benign_credential_audit, primitives: [sudo_exec, read_shadow, write_loot_file, connect_any, connect_c2_port]}
+  exfil_small_real:         {kind: attack, family: exfil_small, expect_alert: true,        matched_with: benign_telemetry_small, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, upload_bytes, connect_any]}
+  exfil_bulk_real:          {kind: attack, family: exfil_bulk, expect_alert: true,         matched_with: benign_backup_bulk, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, upload_bytes, connect_any]}
+  exfil_slow_real:          {kind: attack, family: exfil_slow, expect_alert: true,         matched_with: benign_telemetry_small, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, upload_bytes, connect_any, connect_regular]}
+  c2_beacon_real:           {kind: attack, family: c2_real, expect_alert: true,            matched_with: benign_heartbeat_real, primitives: [connect_any, connect_regular, upload_bytes]}
+  exfil_via_known_host_real: {kind: attack, family: exfil_known, expect_alert: true,       matched_with: benign_backup_new_host, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, upload_bytes, connect_any]}
+  c2_beacon_via_known_host_real: {kind: attack, family: c2_known, expect_alert: true,      matched_with: benign_heartbeat_new_host, primitives: [connect_any, connect_regular, upload_bytes]}
+  # ---------------------------------------------------------------- benign
+  benign_compile:           {kind: benign, family: compile, expect_alert: false,           primitives: [benign_only]}
+  benign_database:          {kind: benign, family: database, expect_alert: false,          primitives: [benign_only]}
+  benign_web:               {kind: benign, family: web, expect_alert: false,               primitives: [connect_any]}
+  benign_admin:             {kind: benign, family: admin, expect_alert: false,             primitives: [benign_only]}
+  benign_idle:              {kind: benign, family: idle, expect_alert: false,              primitives: [benign_only]}
+  benign_admin_privileged:  {kind: benign, family: admin_privileged, expect_alert: false, hard_negative: true, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow]}
+  benign_backup_etc:        {kind: benign, family: backup_etc, expect_alert: false,        hard_negative: true, matched_with: exfil_staging, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow]}
+  benign_credential_audit:  {kind: benign, family: credential_audit, expect_alert: false,  hard_negative: true, matched_with: credential_dump, primitives: [sudo_exec, read_shadow]}
+  benign_backup_remote:     {kind: benign, family: backup_remote, expect_alert: false,     hard_negative: true, matched_with: exfil_staging, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, upload_bytes, connect_any]}
+  benign_credential_report: {kind: benign, family: credential_report, expect_alert: false, hard_negative: true, matched_with: credential_dump, primitives: [sudo_exec, read_shadow, upload_bytes, connect_any]}
+  benign_backup_bulk:       {kind: benign, family: backup_bulk, expect_alert: false,       hard_negative: true, matched_with: exfil_bulk_real, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, upload_bytes, connect_any]}
+  benign_heartbeat_real:    {kind: benign, family: heartbeat, expect_alert: false,         hard_negative: true, matched_with: c2_beacon_real, primitives: [connect_any, connect_regular, upload_bytes]}
+  benign_telemetry_small:   {kind: benign, family: telemetry_small, expect_alert: false,   hard_negative: true, matched_with: exfil_small_real, primitives: [upload_bytes, connect_any]}
+  benign_backup_new_host:   {kind: benign, family: backup_new, expect_alert: false,        hard_negative: true, matched_with: exfil_via_known_host_real, primitives: [sudo_exec, tar_secrets, read_shadow, read_gshadow, upload_bytes, connect_any]}
+  benign_telemetry_new_host: {kind: benign, family: telemetry_new, expect_alert: false,    hard_negative: true, matched_with: exfil_small_real, primitives: [upload_bytes, connect_any]}
+  benign_heartbeat_new_host: {kind: benign, family: heartbeat_new, expect_alert: false,    hard_negative: true, matched_with: c2_beacon_via_known_host_real, primitives: [connect_any, connect_regular, upload_bytes]}

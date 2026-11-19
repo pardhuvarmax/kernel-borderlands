@@ -1,0 +1,15 @@
+# DRAFT: observe ptrace calls (request is argument 0). VERIFY: filter on PTRACE_ATTACH in post-processing if the
+# installed version has no integer-equality selector for this argument.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: kb-ptrace
+spec:
+  kprobes:
+    - call: sys_ptrace
+      syscall: true
+      args:
+        - index: 0
+          type: int
+        - index: 1
+          type: int

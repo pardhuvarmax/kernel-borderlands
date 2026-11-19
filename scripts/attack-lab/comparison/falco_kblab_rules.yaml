@@ -1,0 +1,81 @@
+# DRAFT Falco rules that mirror the attack-lab primitives (see scenario_behaviours.yaml, "tools: falco").
+# STATUS: not yet run against Falco. Field and event names are written from the Falco documentation and must be checked
+# on the comparison clone (`falco --list` shows fields; `falco -L` lists rules and `falco -V <file>` validates them).
+# Lines marked VERIFY are the ones most likely to need adjusting. These rules are deliberately single-event: Falco cannot
+# express "N connects in a window" or "secret read then connect" natively, which is a result of the comparison, not a defect.
+# Detect-only: no rule here takes an action. Tags: kb_lab plus prim:<primitive> so the scorer can map alerts back.
+
+- macro: kblab_open_read
+  condition: (evt.type in (open, openat, openat2) and evt.is_open_read=true and fd.typechar='f' and fd.num>=0)
+
+- macro: kblab_execve
+  condition: (evt.type in (execve, execveat) and evt.dir=<)
+
+- macro: kblab_connect
+  condition: (evt.type=connect and evt.dir=< and fd.type in (ipv4, ipv6))
+
+- list: kblab_c2_ports
+  items: [4444, 8443, 1337, 31337]
+
+- rule: KBLAB Read shadow or gshadow
+  desc: Read of /etc/shadow or /etc/gshadow (any process). Hard negatives (backups, audits) will match too.
+  condition: kblab_open_read and fd.name in (/etc/shadow, /etc/gshadow)
+  output: "kblab read secret file (user=%user.name proc=%proc.name pid=%proc.pid ppid=%proc.ppid file=%fd.name cmd=%proc.cmdline)"
+  priority: WARNING
+  tags: [kb_lab, "prim:read_shadow", "prim:read_gshadow"]
+
+- rule: KBLAB Read SSH private key
+  desc: Open of a private key file under any .ssh directory.
+  condition: kblab_open_read and fd.name glob "*/.ssh/id_*" and not fd.name endswith ".pub"
+  output: "kblab read ssh private key (user=%user.name proc=%proc.name pid=%proc.pid file=%fd.name)"
+  priority: WARNING
+  tags: [kb_lab, "prim:read_ssh_key"]
+
+- rule: KBLAB Privilege transition tool executed
+  desc: sudo, su or unshare executed.
+  condition: kblab_execve and proc.name in (sudo, su, unshare)
+  output: "kblab privilege transition tool (user=%user.name proc=%proc.name pid=%proc.pid cmd=%proc.cmdline)"
+  priority: NOTICE
+  tags: [kb_lab, "prim:sudo_exec"]
+
+- rule: KBLAB ptrace attach
+  desc: ptrace(PTRACE_ATTACH) or PTRACE_SEIZE.
+  condition: evt.type=ptrace and evt.dir=> and evt.arg.request in (PTRACE_ATTACH, PTRACE_SEIZE)   # VERIFY symbolic values
+  output: "kblab ptrace attach (user=%user.name proc=%proc.name pid=%proc.pid request=%evt.arg.request)"
+  priority: WARNING
+  tags: [kb_lab, "prim:ptrace_attach"]
+
+- rule: KBLAB Cross-process memory write
+  desc: process_vm_writev into another process.
+  condition: evt.type=process_vm_writev and evt.dir=>   # VERIFY the event exists in the installed Falco version
+  output: "kblab cross-process memory write (user=%user.name proc=%proc.name pid=%proc.pid)"
+  priority: CRITICAL
+  tags: [kb_lab, "prim:process_vm_writev"]
+
+- rule: KBLAB Executable memory mapping
+  desc: mprotect or mmap granting PROT_EXEC. JIT runtimes do this legitimately; the benign JIT scenario measures that.
+  condition: evt.type in (mmap, mmap2, mprotect) and evt.dir=< and evt.arg.prot contains PROT_EXEC   # VERIFY field name
+  output: "kblab executable memory (user=%user.name proc=%proc.name pid=%proc.pid prot=%evt.arg.prot)"
+  priority: NOTICE
+  tags: [kb_lab, "prim:rwx_mmap"]
+
+- rule: KBLAB Connect to C2-style port
+  desc: Outbound connect to a port often used for command and control.
+  condition: kblab_connect and fd.sport in (kblab_c2_ports)
+  output: "kblab connect to c2-style port (user=%user.name proc=%proc.name pid=%proc.pid dest=%fd.sip:%fd.sport)"
+  priority: WARNING
+  tags: [kb_lab, "prim:connect_c2_port"]
+
+- rule: KBLAB tar over secrets
+  desc: tar invoked with /etc/shadow, /etc/gshadow or the whole /etc in its arguments.
+  condition: kblab_execve and proc.name=tar and (proc.args contains "/etc/shadow" or proc.args contains "/etc/gshadow" or proc.args contains " /etc")
+  output: "kblab tar over secrets (user=%user.name pid=%proc.pid args=%proc.args)"
+  priority: WARNING
+  tags: [kb_lab, "prim:tar_secrets"]
+
+- rule: KBLAB Binary executed from a scratch directory
+  desc: An executable under /tmp or /dev/shm was executed (the evasion scenario runs a renamed copy of cat).
+  condition: kblab_execve and (proc.exepath startswith /tmp/ or proc.exepath startswith /dev/shm/ or proc.exepath startswith /var/tmp/)
+  output: "kblab exec from scratch dir (user=%user.name proc=%proc.name exe=%proc.exepath pid=%proc.pid)"
+  priority: NOTICE
+  tags: [kb_lab, "prim:renamed_binary_exec"]

@@ -1,0 +1,23 @@
+# DRAFT: observe mprotect calls that add PROT_EXEC (value 4). VERIFY the "Mask" operator and the argument index. JIT
+# runtimes match too; that is the point of the benign JIT scenario.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: kb-mprotect-exec
+spec:
+  kprobes:
+    - call: sys_mprotect
+      syscall: true
+      args:
+        - index: 0
+          type: int
+        - index: 1
+          type: size_t
+        - index: 2
+          type: int
+      selectors:
+        - matchArgs:
+            - index: 2
+              operator: Mask
+              values:
+                - "4"
