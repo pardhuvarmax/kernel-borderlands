@@ -70,6 +70,7 @@ MODES = {"normal": "benign", "exploit": "attack"}
 # Container roles, guessed from container name or image. LID-DS names its
 # containers per scenario; override with --victim-match if a scenario differs.
 ROLE_PATTERNS = (
+    ("sidecar", re.compile(r"tcpdump", re.I)),     # LID-DS's own pcap recorder, never the victim
     ("exploit", re.compile(r"exploit|attack", re.I)),
     ("normal", re.compile(r"normal|client|user", re.I)),
     ("victim", re.compile(r"victim|server|target", re.I)),
@@ -174,8 +175,118 @@ def parse_exploit_step_ns(log_path):
     return best
 
 
+_LOG_TS = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),(\d{3})")
+
+
+def _log_ts_ns(line):
+    """Wall-clock ns of a LID-DS log line's leading timestamp (local time, like the runner), or None."""
+    m = _LOG_TS.match(line)
+    if not m:
+        return None
+    try:
+        return int(time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))) * 10**9 + int(m.group(2)) * 10**6
+    except (ValueError, OverflowError):
+        return None
+
+
+def scan_main_log(log_path):
+    """What LID-DS's own per-execution log says about how the run went: attacker-side tracebacks (the exploit
+    script crashed, for example because the victim was not listening yet), whether the exploit's first step ran,
+    when the attacker container went offline, whether the thread that runs the exploit raised, the framework's 'attack finished' line (auto-stop mode),
+    and when LID-DS started its post-processing, which it only reaches after recording and teardown. None if the
+    log cannot be read."""
+    tracebacks, step, offline, finished, post_done, post_start = 0, False, None, False, False, None
+    step_ns, thread_failed = None, False
+    try:
+        with open(log_path, errors="replace") as f:
+            for line in f:
+                if "execute_exploit_at_time" in line:
+                    thread_failed = True          # a traceback frame: the thread that runs the exploit raised
+                if "[ATTACKER]" in line:
+                    if "Traceback" in line:
+                        tracebacks += 1
+                    elif "Executing the exploit step" in line:
+                        step = True
+                        m = _EXPLOIT_STEP.search(line)
+                        if m:
+                            ns = int(m.group(1)) * 10**9 + int((m.group(2) or "0")[:9].ljust(9, "0"))
+                            step_ns = ns if step_ns is None else min(step_ns, ns)
+                    elif "Offline" in line and offline is None:
+                        offline = _log_ts_ns(line)
+                elif "attack finished" in line:
+                    finished = True
+                elif "Starting postprocessing" in line:
+                    post_start = _log_ts_ns(line)
+                elif "Finished postprocessing" in line:
+                    post_done = True
+    except OSError:
+        return None
+    return {"attacker_tracebacks": tracebacks, "exploit_step_started": step, "exploit_thread_failed": thread_failed,
+            "exploit_step_ns": step_ns, "attacker_offline_ns": offline,
+            "attack_finished": finished, "postprocessing_started_ns": post_start,
+            "postprocessing_finished": post_done}
+
+
+def attack_ok(mode, timed_out, facts):
+    """True if an exploit execution looks like a genuine, completed attack: the exploit's first step ran, the
+    attacker script raised nothing, and LID-DS got through recording to its post-processing (or reported the
+    attack finished). A time-out does NOT disqualify it by itself: LID-DS's post-processing, which re-times the
+    attack on a second victim, can hang after the recording is complete (see end_after_recording). None for
+    normal runs and when the log was unavailable. A proxy, not proof that the exploit succeeded."""
+    if mode != "exploit" or facts is None:
+        return None
+    recorded = facts["attack_finished"] or facts["postprocessing_started_ns"] is not None
+    # the attacker container must still have been alive when the exploit step ran: a container that went offline
+    # before the step (it crashed at start) cannot have attacked, even though the framework logs the step
+    off, step_ns = facts.get("attacker_offline_ns"), facts.get("exploit_step_ns")
+    alive_at_step = off is None or step_ns is None or off >= step_ns - 2 * 10**9
+    return bool(facts["exploit_step_started"] and facts["attacker_tracebacks"] == 0
+                and not facts.get("exploit_thread_failed") and alive_at_step and recorded)
+
+
+def end_after_recording(start_ns, end_ns, facts):
+    """The execution window ends where LID-DS's post-processing begins (the recording is over; whatever it does
+    afterwards, including a hang until the runner's time limit, is not part of the labelled run)."""
+    post = facts and facts.get("postprocessing_started_ns")
+    return post if post and start_ns <= post <= end_ns else end_ns
+
+
+def relabel_corpus(corpus_dir):
+    """Recompute the log-derived fields of a finished corpus from its saved *.main.log files: lidds_log,
+    attack_ok, the window end (cut where LID-DS's post-processing starts, keeping the old value as
+    end_ns_original) and, for exploit runs, first_malicious_ns from the exact exploit step. labels.jsonl is kept
+    as labels.jsonl.orig. Pids are left alone: they only matter inside the (now possibly shorter) window."""
+    path = os.path.join(corpus_dir, "labels.jsonl")
+    with open(path) as f:
+        rows = [json.loads(line) for line in f if line.strip()]
+    if not os.path.exists(path + ".orig"):
+        shutil.copy(path, path + ".orig")
+    changed = 0
+    for r in rows:
+        rep_no = int(r["execution_id"].rsplit("-", 1)[1])
+        log = os.path.join(corpus_dir, f"{r['lidds_scenario']}_{r['mode']}_{rep_no}.main.log")
+        facts = scan_main_log(log)
+        if facts is None:
+            continue
+        r["lidds_log"] = facts
+        r["attack_ok"] = attack_ok(r["mode"], r.get("timed_out"), facts)
+        new_end = end_after_recording(r["start_ns"], r["end_ns"], facts)
+        if new_end != r["end_ns"]:
+            r.setdefault("end_ns_original", r["end_ns"])
+            r["end_ns"] = new_end
+        if r["mode"] == "exploit":
+            step = parse_exploit_step_ns(log)
+            if step is not None and r["start_ns"] <= step <= r["end_ns"]:
+                r["first_malicious_ns"], r["first_malicious_source"] = step, "lidds_exploit_step_log"
+        changed += 1
+    with open(path, "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    return changed, len(rows)
+
+
 def label_record(run_id, scenario, mode, rep, seed, host, runner_pid, start_ns, end_ns,
-                 containers, pids_by_role, exit_code, timed_out, exploit_step_ns=None):
+                 containers, pids_by_role, exit_code, timed_out, exploit_step_ns=None, log_facts=None):
     """One labels.jsonl record, in runner.py's schema plus LID-DS fields.
 
     exploit_step_ns is the exact moment of the exploit's first step from LID-DS's own log. When it falls
@@ -216,6 +327,8 @@ def label_record(run_id, scenario, mode, rep, seed, host, runner_pid, start_ns, 
         "first_malicious_ns": first_mal,
         "first_malicious_source": first_mal_src,
         "exploit_container_start_ns": container_start if mode == "exploit" else None,
+        "lidds_log": log_facts,
+        "attack_ok": attack_ok(mode, timed_out, log_facts),
         "exit_code": exit_code,
         "timed_out": timed_out,
     }
@@ -231,6 +344,18 @@ def docker(args, timeout=10):
         return ""
 
 
+def infer_victim(containers):
+    """Public-image victims (vulhub/mysql, vulhub/couchdb, juice-shop) carry no 'victim|server|target' in their
+    name or image, so classify_role leaves them 'unknown'. If no container was recognised as the victim and
+    exactly one is still unknown (normal clients, the exploit and the tcpdump sidecar are all recognised),
+    that one is the victim. An explicit --victim-match or an ambiguous case is never overridden."""
+    if any(c["role"] == "victim" for c in containers.values()):
+        return
+    unknown = [c for c in containers.values() if c["role"] == "unknown"]
+    if len(unknown) == 1:
+        unknown[0]["role"] = "victim"
+
+
 class ContainerWatcher(threading.Thread):
     """Records every container that appears during one execution (ignoring those
     running before it started) and the host pids inside each, by role."""
@@ -240,8 +365,17 @@ class ContainerWatcher(threading.Thread):
         self.pre = set(preexisting)
         self.victim_match = victim_match
         self.containers = {}          # id -> record
-        self.pids_by_role = {}        # role -> set of host pids
+        self.pids_by_cid = {}         # container id -> set of host pids
         self._halt = threading.Event()
+
+    @property
+    def pids_by_role(self):
+        """role -> host pids, derived from the per-container sets so that a role assigned late (infer_victim)
+        covers the pids seen from the container's first poll on."""
+        out = {}
+        for cid, c in self.containers.items():
+            out.setdefault(c["role"], set()).update(self.pids_by_cid.get(cid, ()))
+        return out
 
     def _refresh(self):
         for c in parse_docker_ps(docker(["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}"])):
@@ -257,7 +391,8 @@ class ContainerWatcher(threading.Thread):
             pids = pids_in_container(cid)
             if c.get("host_pid"):
                 pids.add(c["host_pid"])
-            self.pids_by_role.setdefault(c["role"], set()).update(pids)
+            self.pids_by_cid.setdefault(cid, set()).update(pids)
+        infer_victim(self.containers)
 
     def run(self):
         while not self._halt.is_set():
@@ -280,7 +415,10 @@ def stop_new_containers(watcher):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--lidds", required=True, help="path to the LID-DS checkout")
+    ap.add_argument("--lidds", help="path to the LID-DS checkout (required unless --relabel)")
+    ap.add_argument("--relabel", metavar="CORPUS_DIR",
+                    help="recompute lidds_log, attack_ok, the window end and the attack start of a finished corpus "
+                         "from its saved *.main.log files, then exit")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--ack-isolated", action="store_true",
                     help="I confirm this is an isolated lab VM with no route to other networks")
@@ -306,6 +444,12 @@ def main():
                     help="record even though the sensor is not counting bytes sent (KB_BYTES_SENT=1 missing); "
                          "bytes_sent_kib is then absent from the whole corpus")
     a = ap.parse_args()
+    if a.relabel:
+        done, total = relabel_corpus(a.relabel)
+        print(f"relabelled {done} of {total} executions in {a.relabel}")
+        return 0
+    if not a.lidds:
+        ap.error("--lidds is required")
 
     available = list_scenarios(a.lidds)
     if a.list:
@@ -423,13 +567,19 @@ def main():
                 subprocess.run(["sudo", "-n", "kill", "-9", "--", f"-{proc.pid}"], capture_output=True)
                 proc.wait()
             end_ns = time.time_ns()
+            facts = scan_main_log(main_log)
+            end_ns = end_after_recording(start_ns, end_ns, facts)
             time.sleep(1.0)
             watcher.stop()
             stop_new_containers(watcher)
             rec = label_record(run_id, scenario, mode, rep, seed, manifest["host"], proc.pid, start_ns, end_ns,
                                sorted(watcher.containers.values(), key=lambda c: c.get("started_ns") or 0),
                                watcher.pids_by_role, proc.returncode, timed_out,
-                               exploit_step_ns=parse_exploit_step_ns(main_log) if mode == "exploit" else None)
+                               exploit_step_ns=parse_exploit_step_ns(main_log) if mode == "exploit" else None,
+                               log_facts=facts)
+            if rec["attack_ok"] is False:
+                print(f"  NOTE: this exploit execution did not run to completion (see {main_log}); "
+                      f"labels.jsonl marks attack_ok=false, so analysis can leave it out", file=sys.stderr, flush=True)
             if not rec["victim_found"]:
                 print(f"  WARNING: no victim container identified for {scenario}; "
                       f"containers seen: {[c['name'] for c in rec['containers']]} (use --victim-match)",

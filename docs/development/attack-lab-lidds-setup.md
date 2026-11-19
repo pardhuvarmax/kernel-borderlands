@@ -257,6 +257,71 @@ the snapshots are invisible without the audit export), the JVM false-positive ra
 the other 12 scenarios. **INFERRED:** the shell chain stays SAFE because each process is short-lived and
 its network dimension is 15 on a single connect; not tested.
 
+## Findings from the first full pilot batches (2026-11-19)
+
+Running every scenario once on the throwaway clone exposed problems that image builds and a single Tomcat
+pair never showed. Several were mistakes in my own earlier setup work; they are listed as such so the same
+checks get done next time.
+
+1. **Memory.** An 8 GB VM was out-of-memory-killed by the browser-driven scenarios (5 to 10 Chromium
+   clients per run): kernel OOM kills, load average above 100, SSH starved, and the runs captured during the
+   thrash unusable. 12 GB worked (0 OOM kills over the later batches). The batch driver logs the kernel's
+   OOM count after every group; check it before trusting a group.
+2. **Public registry victims.** Three scenarios do not build a victim: their `main.py` names a public image
+   that LID-DS pulls at run time (`vulhub/mysql:5.5.23`, `vulhub/couchdb:2.1.0`,
+   `bkimminich/juice-shop:v10.0.0`). On an isolated VM the pull cannot happen and the run hangs to its time
+   limit with no victim. They were pulled on the laptop with rootless podman, saved with SHA-256 checksums,
+   and loaded into the VM (the VM never had a route out). `victim_xss` was built the same way after its
+   Dockerfile was repaired. Image digests: `vulhub/mysql:5.5.23` `sha256:17813a42…`, `vulhub/couchdb:2.1.0`
+   `sha256:c77e0916…`, `bkimminich/juice-shop:v10.0.0` `sha256:81925828…` (image IDs), base
+   `php:7.4.9-apache-buster` `sha256:fdf22fe3…`. This laptop's network passes HTTPS but drops plain HTTP and
+   IPv6, so the laptop-side build used `https://` Debian archive URLs and `Acquire::ForceIPv4`; the VM's
+   own Dockerfile is unchanged.
+3. **My earlier Chromium patch broke three scripts (mistake).** The line that points Chromium at
+   `/usr/bin/chromium` was inserted with a fixed 4-space indent after `chrome_options = Options()`, which is
+   only valid where the surrounding code is indented 4. In `CWE-89-SQL-injection/victim/dvwa_init.py`,
+   `PHP_CWE-434/victim/dvwa_init.py` and `Juice-Shop/exploit/sql_injection_user.py` it raised
+   `IndentationError`, so the DVWA database was never created, the SQL-injection exploit found no link to
+   click (`'int' object has no attribute 'click'`), the file-upload exploit never finished, and the
+   Juice-Shop exploit would have crashed. Every patched script is now re-indented to match its context and
+   compile-checked (all 13 compile); `victim_sql`, `victim_php` and `exploit_juice` were rebuilt. Lesson:
+   after patching vendored scripts, run `python3 -m py_compile` on each, and confirm the image's own copy.
+4. **An execution labelled "attack" may not contain an attack.** The first batch's exploit executions
+   included crashed ones (CWE-89, three runs; CVE-2020-13942: the exploit ran 18 s after LID-DS declared the
+   victim available and got `Connection refused`, because Unomi was not listening yet), ones whose exploit
+   container died at start (PHP_CWE-434, with a Selenium 4 image) and ones that stalled mid-chain
+   (CVE-2020-23839's reverse-shell step). `lidds_runner.py` now scans each execution's LID-DS log and writes
+   `lidds_log` (attacker tracebacks, whether the exploit thread failed, the exact exploit-step time, when the
+   attacker container went offline, when post-processing started) and `attack_ok`: true only if the exploit's
+   first step ran, the attacker script raised nothing, the exploit thread did not fail, the attacker
+   container was still alive at the step, and LID-DS got through the recording (post-processing started or
+   "attack finished"). A time-out alone does not invalidate a run: LID-DS's post-processing re-times the
+   attack on a second victim and can hang after the recording is complete (seen on PHP_CWE-434), so the
+   labelled window now ends where post-processing starts (`end_ns`; the old value is kept as
+   `end_ns_original`). `attack_ok` is a proxy for a completed exploit, not proof it succeeded. Corpora
+   captured by older runner versions are corrected from their saved `*.main.log` files with
+   `lidds_runner.py --relabel <corpus dir>` (keeps `labels.jsonl.orig`). State on 2026-11-19 across all
+   pilot corpora: 17 exploit executions, 9 valid (CVE-2012-2122, CVE-2017-12635_6, CVE-2017-7529,
+   CVE-2018-3760, CVE-2019-5418, CVE-2020-9484 x2, EPS_CWE-434, ZipSlip), 8 not (reasons recorded per run).
+5. **Exploit start versus victim readiness.** With `recording_time -1` the exploit starts 5 to 15 s after
+   the victim answers its availability check, which on this VM is sometimes before the service works
+   (Unomi). A fixed recording (`main.py 1 120 1`, exploit at 36 to 96 s) avoids that without editing LID-DS;
+   such executions are labelled by their real exploit-step time.
+6. **Runner hang handling now works,** so a stuck execution costs its time limit (batches used 420 to
+   600 s) and leaves a log, instead of blocking forever.
+7. **Victim detection for public-image victims.** The runner guessed a container's role from its name or
+   image (`victim|server|target`), which `vulhub/mysql`, `vulhub/couchdb` and `juice-shop` do not match, so
+   their victim pids were empty. The tcpdump sidecar now has its own role, and when no container was
+   recognised as the victim and exactly one is still unknown, that one is the victim (an explicit
+   `--victim-match` is never overridden; pids are tracked per container so a late decision loses nothing).
+8. **One exploit image had Selenium 4 (mine to catch).** `exploit_php` is Alpine-based and its
+   `pip install selenium` was never pinned, so it carried Selenium 4.36, which removed the
+   `chrome_options=` argument and `find_element_by_*` this script uses: the container crashed at start.
+   Every image's Selenium version should be checked (`import selenium` in each `normal_*`/`exploit_*`/
+   `victim_*`); only this one differed. Repaired offline through a derived image: Selenium 3.141.0 and
+   `urllib3` 1.23 copied from a Debian image (Selenium 3.141 breaks on `urllib3` 2.x), and the Alpine
+   Chromium path (`/usr/bin/chromium-browser`, not `/usr/bin/chromium`) set in `exploit.py`.
+
 ## Documentation consulted
 
 `scripts/attack-lab/README.md` (its "Real exploits: LID-DS 2021" section, added this

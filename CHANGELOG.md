@@ -67,6 +67,24 @@ All notable changes to the **Kernel Borderlands** project are documented below.
 
 ### Fixed
 
+- **`lidds_runner.py` could label a failed exploit as an attack, mislabel the victim of public-image
+  scenarios, and count a hung post-processing phase as part of the attack window**
+  (`scripts/attack-lab/lidds_runner.py`, `scripts/attack-lab/tests/test_lidds_runner.py`,
+  `docs/development/attack-lab-lidds-setup.md`). Found by running every LID-DS scenario once on a
+  throwaway clone of the lab VM. (1) Each execution now carries `lidds_log` and `attack_ok`, derived from
+  LID-DS's own saved log: true only if the exploit's first step ran, the attacker script raised nothing, the
+  exploit thread did not fail, the attacker container was still alive at the step, and the recording
+  completed. Of the first 17 exploit executions, 9 were valid and 8 were not (CWE-89 and CVE-2020-13942
+  crashed in the attacker script, PHP_CWE-434's exploit container died at start, CVE-2020-23839's chain
+  stalled), so a corpus built without this would have taught "attack" from runs with no attack in them.
+  (2) The window ends where LID-DS's post-processing begins (`end_ns`, old value kept as
+  `end_ns_original`): that step re-times the attack on a second victim and can hang for minutes after the
+  recording is complete. (3) `--relabel <corpus dir>` recomputes these fields for corpora captured earlier
+  from their `*.main.log` files (keeps `labels.jsonl.orig`). (4) The tcpdump sidecar has its own role, and
+  a lone unrecognised container is taken as the victim, so `vulhub/mysql`, `vulhub/couchdb` and
+  `juice-shop` victims are identified (it returned no victim pids before); `--victim-match` still wins, and
+  pids are tracked per container. 23 tests pass. Not changed: `attack_ok` is a proxy for a completed
+  exploit, not proof that it succeeded.
 - **`kbctl audit export` failed once the audit log exceeded 4 MiB** (`kb-op/kbctl/main.go`,
   `kb-op/kbctl/main_test.go`). `dial()` used gRPC's default 4 MiB client receive limit, and the export is
   one unary reply holding the whole hash-chained log, so a long observe-only capture hit `received message

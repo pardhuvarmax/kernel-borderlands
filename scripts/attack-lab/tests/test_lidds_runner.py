@@ -1,4 +1,4 @@
-import os, subprocess, sys
+import json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAB = os.path.abspath(os.path.join(HERE, ".."))
@@ -180,3 +180,120 @@ def test_attack_start_uses_the_exploit_step_when_inside_the_window():
         assert rec["first_malicious_ns"] == ns - 20 * 10**9 and rec["first_malicious_source"] == "exploit_container_start"
     normal = lr.label_record("R", "ZipSlip", "normal", 0, 1, "h", 42, 0, 10, [], {}, 0, False, exploit_step_ns=5)
     assert normal["first_malicious_ns"] is None and normal["first_malicious_source"] is None
+
+
+GOOD_LOG = """2026-11-19 12:24:27,200 - INFO - [ATTACKER] a - Created binary
+2026-11-19 12:24:44,317 - INFO - [ATTACKER] a - Executing the exploit step attack now at 1795071284.3173168
+2026-11-19 12:24:51,701 - DEBUG - [ATTACKER] a - Offline
+2026-11-19 12:24:51,702 - INFO - control_script - attack finished - stopping recording in 7 seconds
+2026-11-19 12:25:01,624 - INFO - postprocessing - Starting postprocessing for attacker 172.19.0.7
+2026-11-19 12:25:04,603 - INFO - postprocessing - Finished postprocessing
+"""
+# a fixed-recording run whose post-processing then hangs: no 'attack finished', no 'Finished postprocessing'
+HANG_AFTER_RECORDING = """2026-11-19 15:17:27,415 - INFO - [ATTACKER] a - Executing the exploit step attack now at 1795081647.4
+2026-11-19 15:18:52,756 - DEBUG - [ATTACKER] a - Offline
+2026-11-19 15:18:58,319 - INFO - postprocessing - Starting postprocessing for attacker 172.18.0.14
+"""
+CRASHED = """2026-11-19 13:54:29,097 - INFO - [ATTACKER] a - Executing the exploit step attack now at 1795076669.09
+2026-11-19 13:54:29,427 - INFO - [ATTACKER] a - Traceback (most recent call last):
+2026-11-19 13:54:29,427 - INFO - [ATTACKER] a - ConnectionRefusedError: [Errno 111] Connection refused
+"""
+# the exploit container died two seconds after it started; the framework still logged the step 76 s later and
+# then failed to attach to the dead container (a thread traceback, not an [ATTACKER] one)
+CONTAINER_DIED_AT_START = """2026-11-19 15:01:30,303 - DEBUG - [ATTACKER] f69e - Offline
+2026-11-19 15:02:46,766 - INFO - [ATTACKER] f69e - Executing the exploit step attack now at 1795080766.7649608
+Exception in thread Thread-4:
+  File "/home/emergence/LID-DS/lid_ds/core/objects/attacker.py", line 38, in execute_exploit_at_time
+docker.errors.NotFound: 404 Client Error: Not Found ("No such container")
+2026-11-19 15:03:35,000 - INFO - postprocessing - Starting postprocessing for attacker 172.18.0.14
+"""
+NEVER_STARTED = "2026-11-19 14:38:09,410 - INFO - control_script - Starting exploit container\n"
+
+
+def _facts(tmp_path, text):
+    p = tmp_path / "x.main.log"
+    p.write_text(text)
+    return lr.scan_main_log(str(p))
+
+
+def test_main_log_facts_and_attack_ok(tmp_path):
+    good = _facts(tmp_path, GOOD_LOG)
+    assert good["exploit_step_started"] and good["attacker_offline_ns"] and good["attack_finished"]
+    assert good["attacker_tracebacks"] == 0 and good["postprocessing_finished"]
+    assert good["postprocessing_started_ns"] is not None
+    assert lr.scan_main_log(str(tmp_path / "missing.log")) is None
+    assert lr.attack_ok("exploit", False, good) is True
+    assert lr.attack_ok("normal", False, good) is None and lr.attack_ok("exploit", False, None) is None
+    # the exploit script crashed, or the exploit never started: not an attack, whatever the exit status
+    assert lr.attack_ok("exploit", False, _facts(tmp_path, CRASHED)) is False
+    assert lr.attack_ok("exploit", True, _facts(tmp_path, NEVER_STARTED)) is False
+    # a dead exploit container is not an attack even though the step line and post-processing are logged
+    died = _facts(tmp_path, CONTAINER_DIED_AT_START)
+    assert died["exploit_thread_failed"] is True and died["attacker_offline_ns"] < died["exploit_step_ns"]
+    assert lr.attack_ok("exploit", False, died) is False
+
+
+def test_a_hang_after_the_recording_does_not_invalidate_the_attack(tmp_path):
+    facts = _facts(tmp_path, HANG_AFTER_RECORDING)
+    assert facts["attack_finished"] is False and facts["postprocessing_finished"] is False
+    # timed out (killed in post-processing), but the exploit ran and the recording completed
+    assert lr.attack_ok("exploit", True, facts) is True
+    post = facts["postprocessing_started_ns"]
+    assert post is not None
+    # the labelled window ends at the start of post-processing, not at the kill
+    assert lr.end_after_recording(post - 100 * 10**9, post + 400 * 10**9, facts) == post
+    assert lr.end_after_recording(0, post - 1, facts) == post - 1      # never extends a window
+    assert lr.end_after_recording(0, 123, _facts(tmp_path, NEVER_STARTED)) == 123
+
+
+def test_relabel_corpus_rewrites_log_derived_fields(tmp_path):
+    post = lr._log_ts_ns("2026-11-19 15:18:58,319 - INFO - postprocessing - Starting postprocessing")
+    start = post - 120 * 10**9
+    rec = {"execution_id": "R-lidds-PHP_CWE-434-exploit-001", "lidds_scenario": "PHP_CWE-434", "mode": "exploit",
+           "start_ns": start, "end_ns": post + 400 * 10**9, "timed_out": True, "pids": [1],
+           "first_malicious_ns": start, "first_malicious_source": "exploit_container_start"}
+    (tmp_path / "labels.jsonl").write_text(json.dumps(rec) + "\n")
+    (tmp_path / "PHP_CWE-434_exploit_1.main.log").write_text(HANG_AFTER_RECORDING)
+    assert lr.relabel_corpus(str(tmp_path)) == (1, 1)
+    out = json.loads((tmp_path / "labels.jsonl").read_text())
+    assert out["attack_ok"] is True and out["end_ns"] == post and out["end_ns_original"] == post + 400 * 10**9
+    assert out["pids"] == [1]
+    assert (tmp_path / "labels.jsonl.orig").exists()
+
+
+def test_tcpdump_sidecar_is_not_mistaken_for_the_victim():
+    assert lr.classify_role("tcpdump_clever_curran_3024", "itsthenetwork/alpine-tcpdump") == "sidecar"
+    # a victim named by its public image (no 'victim|server|target' in the name) stays unknown here
+    assert lr.classify_role("c125325005b6e3c6", "vulhub/mysql:5.5.23") == "unknown"
+
+
+def test_lone_unrecognised_container_is_the_victim():
+    def c(cid, role):
+        return {"id": cid, "role": role}
+    cs = {"n": c("n", "normal"), "e": c("e", "exploit"), "t": c("t", "sidecar"), "v": c("v", "unknown")}
+    lr.infer_victim(cs)
+    assert cs["v"]["role"] == "victim"
+    # an explicit victim wins; two candidates are ambiguous and left alone
+    cs = {"v": c("v", "victim"), "x": c("x", "unknown")}
+    lr.infer_victim(cs)
+    assert cs["x"]["role"] == "unknown"
+    cs = {"a": c("a", "unknown"), "b": c("b", "unknown")}
+    lr.infer_victim(cs)
+    assert {x["role"] for x in cs.values()} == {"unknown"}
+
+
+def test_pids_by_role_follows_a_late_promotion():
+    w = lr.ContainerWatcher(set())
+    w.containers = {"v": {"id": "v", "role": "unknown"}, "t": {"id": "t", "role": "sidecar"}}
+    w.pids_by_cid = {"v": {10, 11}, "t": {99}}
+    lr.infer_victim(w.containers)
+    assert w.pids_by_role == {"victim": {10, 11}, "sidecar": {99}}
+
+
+def test_label_record_carries_the_log_facts():
+    facts = {"attacker_tracebacks": 1, "exploit_step_started": True, "exploit_thread_failed": False,
+             "exploit_step_ns": 1, "attacker_offline_ns": None, "attack_finished": False,
+             "postprocessing_started_ns": None, "postprocessing_finished": False}
+    rec = lr.label_record("R", "ZipSlip", "exploit", 0, 1, "h", 42, 0, 10, [], {}, 0, False, log_facts=facts)
+    assert rec["lidds_log"] == facts and rec["attack_ok"] is False
+    assert lr.label_record("R", "ZipSlip", "normal", 0, 1, "h", 42, 0, 10, [], {}, 0, False)["attack_ok"] is None
