@@ -154,10 +154,41 @@ def parse_started_at(s):
     return secs * 10**9 + frac_ns
 
 
+_EXPLOIT_STEP = re.compile(r"Executing the exploit step .*? now at (\d+)(?:\.(\d+))?")
+
+
+def parse_exploit_step_ns(log_path):
+    """Wall-clock ns of the earliest 'Executing the exploit step ... now at <epoch>' line LID-DS wrote to
+    its own log (the moment the exploit's first step actually ran), or None if absent or unreadable.
+    The epoch is parsed as text, not float: a float cannot hold nanoseconds at this magnitude."""
+    best = None
+    try:
+        with open(log_path, errors="replace") as f:
+            for line in f:
+                m = _EXPLOIT_STEP.search(line)
+                if m:
+                    ns = int(m.group(1)) * 10**9 + int((m.group(2) or "0")[:9].ljust(9, "0"))
+                    best = ns if best is None else min(best, ns)
+    except OSError:
+        return None
+    return best
+
+
 def label_record(run_id, scenario, mode, rep, seed, host, runner_pid, start_ns, end_ns,
-                 containers, pids_by_role, exit_code, timed_out):
-    """One labels.jsonl record, in runner.py's schema plus LID-DS fields."""
+                 containers, pids_by_role, exit_code, timed_out, exploit_step_ns=None):
+    """One labels.jsonl record, in runner.py's schema plus LID-DS fields.
+
+    exploit_step_ns is the exact moment of the exploit's first step from LID-DS's own log. When it falls
+    inside the execution window it is the attack start; otherwise the exploit container's start (an earlier
+    upper bound, tens of seconds before the exploit acts) is used."""
     exploit_starts = [c["started_ns"] for c in containers if c["role"] == "exploit" and c.get("started_ns")]
+    container_start = min(exploit_starts) if exploit_starts else None
+    if mode == "exploit" and exploit_step_ns is not None and start_ns <= exploit_step_ns <= end_ns:
+        first_mal, first_mal_src = exploit_step_ns, "lidds_exploit_step_log"
+    elif mode == "exploit":
+        first_mal, first_mal_src = container_start, "exploit_container_start"
+    else:
+        first_mal, first_mal_src = None, None
     victim = sorted(pids_by_role.get("victim", ()))
     # root_pid is the victim container's init process, NOT the runner's own
     # process: labeling.expand_pids adds every descendant of root_pid, and the
@@ -182,8 +213,9 @@ def label_record(run_id, scenario, mode, rep, seed, host, runner_pid, start_ns, 
         "containers": containers,
         "start_ns": start_ns,
         "end_ns": end_ns,
-        "first_malicious_ns": (min(exploit_starts) if exploit_starts else None) if mode == "exploit" else None,
-        "first_malicious_source": "exploit_container_start" if mode == "exploit" else None,
+        "first_malicious_ns": first_mal,
+        "first_malicious_source": first_mal_src,
+        "exploit_container_start_ns": container_start if mode == "exploit" else None,
         "exit_code": exit_code,
         "timed_out": timed_out,
     }
@@ -396,7 +428,8 @@ def main():
             stop_new_containers(watcher)
             rec = label_record(run_id, scenario, mode, rep, seed, manifest["host"], proc.pid, start_ns, end_ns,
                                sorted(watcher.containers.values(), key=lambda c: c.get("started_ns") or 0),
-                               watcher.pids_by_role, proc.returncode, timed_out)
+                               watcher.pids_by_role, proc.returncode, timed_out,
+                               exploit_step_ns=parse_exploit_step_ns(main_log) if mode == "exploit" else None)
             if not rec["victim_found"]:
                 print(f"  WARNING: no victim container identified for {scenario}; "
                       f"containers seen: {[c['name'] for c in rec['containers']]} (use --victim-match)",

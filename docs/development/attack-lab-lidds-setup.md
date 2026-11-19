@@ -1,7 +1,8 @@
 # LID-DS 2021 Setup Notes (Tier 3, Attack Lab Plan) — 2026-11-02, updated 2026-11-03
 
-Status: **13 of 15 scenarios build cleanly (victim+normal+exploit, or normal+exploit
-where the scenario has no victim image); 2 blocked (`ubuntu:13.04`). One pilot capture (n=1, see
+Status: **12 of 15 scenarios build cleanly (victim+normal+exploit, or normal+exploit
+where the scenario has no victim image); 2 blocked (`ubuntu:13.04`); 1 (`CVE-2020-23839`) is missing
+its victim image (see "Correction 2026-11-19" below). One pilot capture (n=1, see
 "Pilot run 2026-11-19" below); no full run yet.
 `kbvm` is currently host-only/isolated (verified from the host: only route is
 `192.168.56.0/24`, no default route, Tailscale unreachable) — see "Next steps" below for
@@ -37,7 +38,8 @@ not just a standalone `docker build`.
 
 | Status (current) | Scenarios |
 | --- | --- |
-| Complete (victim+normal+exploit, or normal+exploit where no victim is used) | CVE-2012-2122, CVE-2017-12635_6, CVE-2017-7529, CVE-2018-3760, CVE-2019-5418, CVE-2020-13942, CVE-2020-23839, CVE-2020-9484, CWE-89-SQL-injection, EPS_CWE-434, Juice-Shop, PHP_CWE-434, ZipSlip |
+| Complete (victim+normal+exploit, or normal+exploit where no victim is used) | CVE-2012-2122, CVE-2017-12635_6, CVE-2017-7529, CVE-2018-3760, CVE-2019-5418, CVE-2020-13942, CVE-2020-9484, CWE-89-SQL-injection, EPS_CWE-434, Juice-Shop, PHP_CWE-434, ZipSlip |
+| Partial (normal + exploit built, **victim missing**) | CVE-2020-23839 (`victim_xss`; see the correction below) |
 | Blocked (`ubuntu:13.04`, blocker #1) | Bruteforce_CWE-307 (victim + exploit — exploit also separately fails in the vendored Metasploit `bundle install` step, exit 5, not triaged), CVE-2014-0160/Heartbleed (victim + exploit, same two blockers) |
 
 **Relevance to KB, if prioritizing which blockers to chase further:** KB's eBPF sensor
@@ -46,11 +48,23 @@ sensitive-file access, and network connections — not in-memory/protocol-only f
 Bruteforce and Heartbleed are the two lowest-relevance scenarios against that hook set
 (Heartbleed is a pure in-memory OpenSSL read overrun with no process/file/privilege
 signature; Bruteforce is mostly repeated auth/network connections). The `ubuntu:13.04`
-and Metasploit-build blockers remain deliberately unfixed on that basis — the 13
+and Metasploit-build blockers remain deliberately unfixed on that basis — the 12
 now-complete scenarios already cover the higher-relevance RCE/file-access/path-traversal
 cases (CVE-2020-9484 Tomcat deserialization, CVE-2020-13942 Unomi expression injection,
 CVE-2017-12635_6 CouchDB priv-esc→RCE, EPS/PHP_CWE-434 file upload, ZipSlip
 path-traversal write, CVE-2019-5418/CVE-2018-3760 Rails path traversal reads).
+
+**Correction 2026-11-19 (my error):** earlier versions of this doc, the CHANGELOG and commit
+`826d1f1` said 13 of 15 scenarios were complete. `CVE-2020-23839` was counted as built but its
+`victim_xss` image never existed: the first-pass fix left its `victim/Dockerfile` with a `RUN printf`
+whose string spans three lines, which Docker rejects (`unknown instruction: deb`), the same defect fixed
+in five other Dockerfiles on 2026-11-03. That scenario's script reported "fix already present" and was
+skipped, and the final image list was never compared against what `build_images.sh` builds. Found by the
+first full pilot batch, where the victim could not be created and the run hung to its time limit
+(`Unable to find image 'victim_xss:latest' locally`). The Dockerfile is fixed on the lab VM; **the image
+still has to be built** (it needs internet for `apt` and the `php:7.4.9-apache-buster` base, so it has to be
+built on a machine with network access and loaded into the isolated VM). Check any "complete" claim with
+`docker images` against each scenario's `build_images.sh`, not from build exit codes.
 
 <details>
 <summary>First build pass (before blocker #2/#3 fixes) — kept for history</summary>
@@ -164,8 +178,8 @@ freeze, since free space wasn't checked at the time, but worth monitoring going 
 
 ## Next steps, in priority order
 
-1. ~~Finish the rebuild.~~ **Done 2026-11-03** — 13/15 scenarios now build complete, 2
-   blocked; see the results table above.
+1. ~~Finish the rebuild.~~ 12/15 scenarios build complete, 1 missing its victim image, 2
+   blocked (corrected 2026-11-19; an earlier version of this line said 13/15 and was wrong).
 2. ~~Identify and fix the `/images`/`filesplits` COPY failures.~~ **Done 2026-11-03** —
    both resolved; see blocker #4 above.
 3. Resolve blocker #1 (`ubuntu:13.04`) and the Metasploit `bundle install` failure, if
@@ -211,12 +225,19 @@ schema 7. Kept locally in `~/kb-lidds-pilot-20261119` (not in the repo).
 4. **`kbctl audit export` fails once the audit log exceeds 4 MiB** (`ResourceExhausted: received
    message larger than max (5215879 vs. 4194304)`), so `audit_export_ok` is false in this corpus and any
    rule or containment decision outside the `process_state` snapshots is not visible. A client-side
-   gRPC receive limit in `kbctl`, not caused by the run; it will affect any long capture. **Open.**
+   gRPC receive limit in `kbctl`, not caused by the run; it would affect any long capture. **Fixed
+   2026-11-19:** `kb-op/kbctl/main.go` `dial()` now sets `MaxCallRecvMsgSize` to 512 MiB (regression test
+   `main_test.go` reproduces the exact error with a >4 MiB reply; a streaming export RPC is the proper fix
+   for an unbounded log). On the lab VM the fixed binary exported all 21,201 entries where the packaged
+   one failed, and a following 16-execution corpus has `audit_export_ok: true`.
 5. `kbd_stats` in the manifest records `{'error': 'AttributeError'}` (the Python protobuf stubs in
    `kb-aads/comms` lack the message `runner.kbd_stats` uses). Informational only. **Open.**
 6. **Label precision:** the runner sets `first_malicious_ns` to the exploit container's start; LID-DS's
    own log has the exact moment (`Executing the exploit step attack now at <epoch>`), about 20 s later.
-   Parsing it from the saved `main.log` would tighten time-to-detect. **Open.**
+   Parsing it from the saved `main.log` would tighten time-to-detect. **Fixed 2026-11-19:** the runner now
+   parses it (as text, nanosecond-exact) into `first_malicious_ns` with source `lidds_exploit_step_log`, and
+   keeps the container start as `exploit_container_start_ns`. In the next 16-execution corpus the exact
+   step fell 9.6–21.8 s after the exploit container's start, so the old label was 10–22 s early.
 
 **What the telemetry shows (OBSERVED, one pair):**
 - The exploit worked: a reverse shell was received, `whoami` returned `root`, `/etc/passwd` was read.

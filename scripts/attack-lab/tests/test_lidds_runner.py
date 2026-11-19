@@ -147,3 +147,36 @@ def test_sensor_guards_can_be_overridden_and_then_get_past_them(monkeypatch, tmp
     lr.main()  # proceeds to the capture socket, which does not exist here
     err = capsys.readouterr().err
     assert "KB_SENSOR_EXIT_STATE" not in err and "KB_BYTES_SENT" not in err
+
+
+STEP_LOG = """2026-11-19 12:24:27,200 - INFO - [ATTACKER] 82f2 - Created binary
+2026-11-19 12:24:44,317 - INFO - [ATTACKER] 82f2 - Executing the exploit step attack now at 1795071284.3173168
+2026-11-19 12:24:50,000 - INFO - [ATTACKER] 82f2 - Executing the exploit step second now at 1795071290.5
+"""
+
+
+def test_exploit_step_time_is_parsed_exactly_and_earliest_wins(tmp_path):
+    p = tmp_path / "x.main.log"
+    p.write_text(STEP_LOG)
+    # text parsing keeps all nine fractional digits (a float would round at this magnitude)
+    assert lr.parse_exploit_step_ns(str(p)) == 1795071284 * 10**9 + 317316800
+    assert lr.parse_exploit_step_ns(str(tmp_path / "missing.log")) is None
+    p.write_text("nothing here\nExecuting the exploit step broken now at soon\n")
+    assert lr.parse_exploit_step_ns(str(p)) is None
+
+
+def test_attack_start_uses_the_exploit_step_when_inside_the_window():
+    ns = 1795071284 * 10**9
+    rec = lr.label_record("R", "ZipSlip", "exploit", 0, 1, "h", 42, ns - 30 * 10**9, ns + 20 * 10**9,
+                          [{"id": "e", "name": "x_exploit", "image": "i", "role": "exploit", "host_pid": 600,
+                            "started_ns": ns - 20 * 10**9}], {"exploit": {600}}, 0, False, exploit_step_ns=ns)
+    assert rec["first_malicious_ns"] == ns and rec["first_malicious_source"] == "lidds_exploit_step_log"
+    assert rec["exploit_container_start_ns"] == ns - 20 * 10**9
+    # outside the window, or absent: fall back to the container start, as before
+    for bad in (ns + 99 * 10**9, None):
+        rec = lr.label_record("R", "ZipSlip", "exploit", 0, 1, "h", 42, ns - 30 * 10**9, ns + 20 * 10**9,
+                              [{"id": "e", "name": "x_exploit", "image": "i", "role": "exploit", "host_pid": 600,
+                                "started_ns": ns - 20 * 10**9}], {"exploit": {600}}, 0, False, exploit_step_ns=bad)
+        assert rec["first_malicious_ns"] == ns - 20 * 10**9 and rec["first_malicious_source"] == "exploit_container_start"
+    normal = lr.label_record("R", "ZipSlip", "normal", 0, 1, "h", 42, 0, 10, [], {}, 0, False, exploit_step_ns=5)
+    assert normal["first_malicious_ns"] is None and normal["first_malicious_source"] is None

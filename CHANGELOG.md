@@ -67,6 +67,37 @@ All notable changes to the **Kernel Borderlands** project are documented below.
 
 ### Fixed
 
+- **`kbctl audit export` failed once the audit log exceeded 4 MiB** (`kb-op/kbctl/main.go`,
+  `kb-op/kbctl/main_test.go`). `dial()` used gRPC's default 4 MiB client receive limit, and the export is
+  one unary reply holding the whole hash-chained log, so a long observe-only capture hit `received message
+  larger than max (5215879 vs. 4194304)` and the capture's manifest recorded `audit_export_ok: false`.
+  kbd's server sets no send limit, so the fix is client-side: `MaxCallRecvMsgSize` is now 512 MiB. A new
+  test serves a reply of about 7.6 MB over a unix socket and reproduced the exact error before the change.
+  Verified on the lab VM: the packaged `kbctl` still failed on the real 5.3 MB log, the fixed binary
+  exported all 21,201 entries, and a 16-execution LID-DS corpus captured afterwards has `audit_export_ok:
+  true`. This is a ceiling, not a design limit: an unbounded log needs a streaming or paged export RPC
+  (a proto change), not done here. `kbctl` has a 10 s call timeout too, which a much larger export may
+  also hit; not changed.
+- **`lidds_runner.py` labelled the attack start 10 to 22 s too early** (`scripts/attack-lab/lidds_runner.py`,
+  `scripts/attack-lab/tests/test_lidds_runner.py`). `first_malicious_ns` was the exploit container's start;
+  LID-DS logs the exact moment its first exploit step runs (`Executing the exploit step ... now at
+  <epoch>`). The runner now parses it from the saved per-execution log (as text: a float cannot hold
+  nanoseconds at this magnitude), uses it when it falls inside the execution window
+  (`first_malicious_source: lidds_exploit_step_log`), keeps the container start as
+  `exploit_container_start_ns`, and falls back to the old value otherwise. Measured on 8 real exploit
+  executions: the exact step was 9.6 to 21.8 s after the container start, so time-to-detect computed from
+  the old label was inflated by that much. 16 tests pass.
+- **Correction: LID-DS scenario build status is 12 of 15 complete, not 13** (`docs/development/attack-lab-lidds-setup.md`).
+  Earlier entries and commit `826d1f1` counted `CVE-2020-23839` as built. Its `victim_xss` image never
+  existed: the first-pass fix left `victim/Dockerfile` with a `RUN printf` whose string spans three lines,
+  which Docker rejects (`unknown instruction: deb`), the same defect fixed in five other Dockerfiles on
+  2026-11-03; that scenario was reported "fix already present" and skipped, and the final image list was
+  never compared with what each `build_images.sh` builds. The first full pilot batch found it: the victim
+  could not be created (`Unable to find image 'victim_xss:latest' locally`) and the execution hung to its
+  limit. The Dockerfile is now fixed on the lab VM; the image still has to be built on a machine with
+  network access (the lab VM is isolated). Also found by that batch: browser-driven scenarios start 5 to 10
+  Chromium clients, and an 8 GB lab VM runs out of memory (kernel OOM kills, load above 100, SSH starved),
+  so such captures need about 12 GB; the batch driver now logs the kernel's OOM count after each group.
 - **`lidds_runner.py`: a hung execution could not be killed, its output was discarded, and it did not
   check the sensor's capture settings** (`scripts/attack-lab/lidds_runner.py`,
   `scripts/attack-lab/tests/test_lidds_runner.py`, `docs/development/attack-lab-lidds-setup.md`). Found

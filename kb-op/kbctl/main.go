@@ -44,12 +44,23 @@ func init() {
 	rootCmd.AddCommand(statusCmd)
 }
 
+// maxRecvBytes is the largest reply kbctl accepts from kbd. gRPC's default is
+// 4 MiB, but `audit export` returns the whole hash-chained audit log in one
+// message and that log only grows: a long observe-only capture reached 5.2 MB
+// and the export failed with "received message larger than max". kbd's server
+// does not limit what it sends. The real fix for an unbounded log is a
+// streaming or paged export RPC (a proto change); until then this is a ceiling
+// well above any realistic log, not a design limit.
+const maxRecvBytes = 512 << 20
+
 // dial connects to kbd over its UDS gRPC socket. Every subcommand calls
 // this rather than dialing independently, so the --socket flag and
 // timeout behavior stay consistent across the whole CLI.
 func dial() (*grpc.ClientConn, pb.KernelBorderlandsClient, error) {
 	target := fmt.Sprintf("unix://%s", socketPath)
-	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(target,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxRecvBytes)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("dial %s: %w", target, err)
 	}
