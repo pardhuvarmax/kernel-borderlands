@@ -1,0 +1,97 @@
+# Detection Evaluation Protocol (tuning vs held-out, rates with confidence intervals)
+
+Status: **proposed 2026-11-23**, not yet run. Nothing here is a result. It fixes the rules *before* any tuning so that
+a later "detection rate" cannot be the product of tuning against the data it is reported on.
+
+Scope: the deterministic zone detector in `kbd` (SAFE/OBSERVED/SUSPICIOUS/BORDERLANDS, enforcement levels) **and** the
+learned policy. The learned policy keeps its own gates in
+[`control-aads/learned-policy-retraining.md`](control-aads/learned-policy-retraining.md) section 5; this document
+supplies the data split, metrics and rules those gates are evaluated with. Scenario definitions:
+`scripts/attack-lab/README.md`, `runner.py --list`. Real-exploit data: [`attack-lab-lidds-setup.md`](attack-lab-lidds-setup.md).
+
+## 0. Precondition (open question, blocks any change to detector behaviour)
+
+The specification (`docs/specifications/kernel_borderlands_specification.md`, section C) says the composite score is
+**advisory only** and that zone transitions come **only** from sequence checks and rule matches. The pilot audit
+(`kbd_audit`, LID-DS batch `default6`) shows every zone transition with reason `behavioral_threshold` and a score in
+the subject (e.g. `java` score 9.87, SAFE -> SUSPICIOUS -> BORDERLANDS within 1 ms in a *normal* run). One of the two is
+wrong. Per CLAUDE.md the code is not assumed to be right: **the owner must say which is authoritative** before
+thresholds, rules or scoring are changed. Measuring (sections 1 to 5) does not need the answer.
+
+## 1. Ground truth
+
+- Every execution has a label from outside the detector (the scenario kind and the logged action timeline;
+  `first_malicious_ns` is the exact first malicious action). Labels are never detector inputs.
+- Attack-matched benign scenarios exist for the main techniques (`README.md` "Matched pairs"). Each reported rate names
+  its technique and its matched benign scenario.
+- **Detection** of an attack run = the attack's process tree reaches at least the stated level (SUSPICIOUS, or
+  BORDERLANDS, reported separately) after `first_malicious_ns`. **Time to detect** = that event minus
+  `first_malicious_ns`. A level reached before the first malicious action counts against the false-positive side, not
+  as a detection.
+- **False positive** = a benign execution whose process tree reaches the level, and (in observe-only) every
+  `OBSERVE_ONLY_WOULD_*` audit entry on a benign process, counted per benign hour.
+
+## 2. Pre-registered split (fixed now; do not edit after tuning starts)
+
+Split by scenario *family*, not by run, so no near-copy of a held-out run is ever tuned on.
+
+| Set | Attack scenarios | Benign scenarios |
+| --- | --- | --- |
+| **Tuning** | `credential_access`, `exfil_staging`, `exfil_small_real`, `exfil_bulk_real`, `c2_beacon_real`, `network_c2`, `memory_exploit`, `privilege_escalation`, `evasion_slow` | `benign_admin`, `benign_admin_privileged`, `benign_backup_bulk`, `benign_backup_etc`, `benign_backup_remote`, `benign_compile`, `benign_credential_audit`, `benign_database`, `benign_heartbeat_real`, `benign_idle`, `benign_telemetry_small`, `benign_web` |
+| **Held-out** (never inspected, never tuned on) | `credential_dump`, `exfil_slow_real`, `exfil_via_known_host_real`, `c2_beacon_via_known_host_real`, `process_injection` | `benign_credential_report`, `benign_backup_new_host`, `benign_heartbeat_new_host`, `benign_telemetry_new_host` |
+| **External** (never tuned on) | LID-DS real exploits (all scenarios already captured, plus their normal runs) | same |
+
+Notes: `process_injection` is the only injection scenario, so it is held out entirely (no tuning example of that
+technique; this tests generalisation honestly, and a low result is a finding, not a defect of the split).
+`memory_exploit`, `privilege_escalation` and `evasion_slow` are single-instance techniques kept in tuning; their
+held-out check is a **fresh-seed** re-run (below). Held-out runs use seeds 9001 and above; tuning uses seeds below 9000.
+
+## 3. Run counts and intervals
+
+- Tuning scenarios: at least 10 runs each. Held-out scenarios: at least 20 runs each, collected **once**, after the
+  tuning is frozen. Benign: enough runs for at least 10 benign hours across the benign set.
+- Every rate is reported as `k of n` with a 95 % **Wilson** interval (5 of 5 is roughly 57 % to 100 %, so "100 %" from 5
+  runs is not reported). Ratios across scenarios are never averaged into a single "accuracy" figure.
+- Per-technique rates, time-to-detect (median and p95), and false positives **per benign hour** are the headline
+  numbers. Plain accuracy is not reported (benign activity vastly outnumbers attacks in service).
+- Threshold-bearing detectors also get a sweep (true-positive rate against benign-hours false positives across the
+  threshold range) on the tuning set; the operating point is chosen there, and only that one point is scored on
+  held-out.
+
+## 4. Tuning rules
+
+1. Any change to a threshold, weight, rule or allowlist is made using **tuning-set data only** and recorded in a table
+   (knob, old, new, reason, tuning-set effect) in the results document.
+2. The held-out set is run **once per frozen configuration**. If the result is disappointing and the configuration is
+   changed, the held-out set is spent for that configuration family: the new result is reported as "second look" with
+   both numbers, or a fresh held-out set is defined and registered first.
+3. No change may remove a documented detection (CPM/CWP protections, PID-1 rules, credential-path rules) to lower
+   false positives. Exemptions (for example JIT runtimes) must be narrow, named and measured for the detections they
+   cost.
+4. Configurations stay observe-only for measurement. Enforcement runs are a separate, later study (time to *applied*
+   enforcement, disruption of legitimate processes).
+
+## 5. What is reported, and what is not claimed
+
+Reported: per technique and per tuning/held-out/external set, `k of n` with intervals, time to detect, false positives
+per benign hour, the knob table, the configuration hash and corpus ids. Always stated: observe-only, sample sizes,
+the split, and that the tuning numbers are not results.
+
+Not claimed: any overall detection rate; any rate on techniques not in the corpus; resistance to an adaptive attacker
+(a purple-team or evasion study is a separate item, not part of this protocol); production false-positive rates (the
+benign hours are lab workloads, not weeks of real traffic).
+
+## 6. Baselines for context
+
+Falco (stock rules) and Tetragon on the same scenarios and the same split, run by the comparison kit
+(`scripts/attack-lab/comparison/`). Their rates are computed with the identical definitions above. The comparison is
+descriptive: different tools have different units of alert.
+
+## 7. Order of work
+
+1. Owner answers the section 0 question.
+2. Freeze the baseline configuration; collect the tuning set (10 runs per scenario) and the benign hours.
+3. Diagnose misses and false alarms on the tuning set only (for example why a web server spawning a shell is not
+   raised, why JIT runtimes cross the score threshold on their own) and make changes under section 4.
+4. Freeze; collect the held-out set once; score; report with intervals.
+5. Run the external LID-DS set once on the final configuration; report separately.
