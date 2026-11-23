@@ -169,3 +169,18 @@ attack techniques is contained**, and both C2 beacon scenarios are not even aler
 developed on the tuning set only (section 4): escalation of credential access followed by an outbound connection or
 bytes sent to BORDERLANDS (the exfiltration chain) without escalating `benign_backup_remote`; and a path for periodic
 beaconing to reach SUSPICIOUS. Not claimed: any rate beyond these tuning scenarios, or anything about enforcement.
+
+### 8.1 Why both C2 beacon scenarios are missed, and why that is not a quick fix (2026-11-24)
+
+Characterisation test `kb-control-plane/internal/detection/lab_patterns_test.go` feeds the beacon detector (`exfil.go`) the
+timing patterns the lab produces. Results (entropy threshold 1.2, 60 s CUSUM buckets): the lab's `c2_beacon_real`
+pattern (20 check-ins at 1 s) has entropy 0.00 but no CUSUM crossing, so no `Beacon` verdict; **a perfectly steady beacon
+is never flagged at any length** (600 check-ins at 1 s, 120 at 10 s: entropy 0.00, CUSUM false); a low-and-slow pattern
+whose rate then steps up (10 s x 40 then 2 s x 200) is flagged; bursty traffic (entropy 1.34) is not. The detector
+therefore targets the design doc's low-and-slow-with-drift regime, and its two-signal rule exists on purpose ("a single
+quiet cron job has low entropy but no volume shift"). The lab's matched benign `benign_heartbeat_real` has the **same
+timing** as the attack beacon (same interval, size and ports; only process and file-access context differ), so an
+entropy-only alert would raise the heartbeat as often as the beacon: it would trade 10 benign alerts (tuning set) for 10
+attack alerts, with no separation. Consequence: the beacon misses are a documented blind spot for steady beacons, not a
+tuning defect; the separating information for this pair is context (process, file access, destination), which is a
+policy-layer design and not an entropy threshold. No product change was made.
