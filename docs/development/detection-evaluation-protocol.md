@@ -47,6 +47,17 @@ normal job is spawning shells as strongly as it flags its compromise; a context 
 shell then does) is the lever, to be developed on the tuning set under section 4. Side note: the audit log recorded 0 entries for that EPS run, so the audit view shows only
 transitions that the sensor reported for attributed pids.
 
+**Per-rule view without a wire change (decided 2026-11-23).** Recording the reason in the audit log would need a new wire
+field (the 40-byte `ZoneTransition` frame is full), so the product is unchanged and `scripts/attack-lab/rule_trace.py`
+joins the sensor journal's `[BEHAVIOR ENGINE]` lines to a corpus by pid and time. On the LID-DS `default6` corpus (5
+repeats, tty containers; per-run averages) the Node, Ruby, Java and Tomcat BORDERLANDS entries are the same chain in
+normal and exploit runs: `first_anomaly_observed` -> `anon_exec_mapping_suspicious` (`ANON_EXEC_MAPPING`) ->
+`rwx_memory_abuse` (`RWX_MEMORY`). Examples: CVE-2018-3760 1.8 vs 1.6 chains per normal vs exploit run; ZipSlip 11.4 vs
+9.0; CVE-2019-5418 1.0 vs 0.8; CVE-2020-9484 `RWX_MEMORY` 0.6 vs 0.8. The only exploit-side chains that normal runs lack
+there are `OUTBOUND_CONNECT` (CVE-2020-9484 1.0 and EPS 1.0 per exploit run, 0 in normal), which is the outbound
+connection of the exploit's payload fetch. Descriptive; 5 repeats; the journal can under-count if it was rate-limited,
+which the tool reports.
+
 ## 1. Ground truth
 
 - Every execution has a label from outside the detector (the scenario kind and the logged action timeline;

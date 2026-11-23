@@ -18,6 +18,7 @@ policies and every evaluation depend on (plan: `docs/development/control-aads/le
 | `labeling.py` | Attributes events to executions (pid + time window), builds leakage-safe splits. |
 | `containment_demo.py` | Older single-process demo; not part of the corpus pipeline. |
 | `lidds_runner.py` | Runs real-exploit scenarios from LID-DS 2021 (separate GPL-3.0 checkout) in normal and exploit modes; same corpus format, victim-container pids only. |
+| `rule_trace.py` | Per-rule breakdown of the sensor's state transitions per execution: joins the sensor journal's `[BEHAVIOR ENGINE]` lines (rule + chain) to a corpus by pid and time, because the audit log and event feed do not carry the reason (the 40-byte ZoneTransition frame is full and the wire contract is unchanged). Export with `journalctl -u kb-sensor ... -o short-unix`. |
 
 ## Scenarios (`runner.py --list`)
 Attacks: `credential_access`, `privilege_escalation`, `process_injection`, `network_c2`, `memory_exploit`, `evasion_slow`, `exfil_staging`, `credential_dump`.
