@@ -182,3 +182,54 @@ func TestSensitivePathsRejectsTooManyEntries(t *testing.T) {
 		t.Errorf("oversized list should be rejected wholesale, got %d entries", len(e.SensitivePaths()))
 	}
 }
+
+func TestExfilChainDefaultsAreOff(t *testing.T) {
+	e, err := New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.ExfilChain()
+	if c.Enabled || c.IncludeLoopback || c.FileMin != DefaultExfilChainFileMin {
+		t.Fatalf("defaults must be disabled, loopback excluded, file_min %v: %+v", DefaultExfilChainFileMin, c)
+	}
+	if e.AutoNamespaceOnExfilChain("anything") {
+		t.Fatal("per-comm containment must default to false")
+	}
+	var nilEngine *Engine
+	if nilEngine.ExfilChain().Enabled || nilEngine.AutoNamespaceOnExfilChain("x") {
+		t.Fatal("a nil engine must behave as disabled")
+	}
+}
+
+func TestExfilChainParsedFromPolicy(t *testing.T) {
+	path := writeTestPolicy(t, `exfil_chain:
+  enabled: true
+  file_min: 75
+  include_loopback: true
+policies:
+  - comm: python3
+    auto_namespace_on_exfil_chain: true
+  - comm: tar
+`)
+	e, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.ExfilChain()
+	if !c.Enabled || !c.IncludeLoopback || c.FileMin != 75 {
+		t.Fatalf("not parsed: %+v", c)
+	}
+	if !e.AutoNamespaceOnExfilChain("python3") || e.AutoNamespaceOnExfilChain("tar") {
+		t.Fatal("auto_namespace_on_exfil_chain must apply only to the comm that sets it")
+	}
+}
+
+func TestExfilChainNonPositiveFileMinFallsBackToDefault(t *testing.T) {
+	e, err := New(writeTestPolicy(t, "exfil_chain:\n  enabled: true\n  file_min: -5\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.ExfilChain().FileMin; got != DefaultExfilChainFileMin {
+		t.Fatalf("file_min = %v, want the default %v", got, DefaultExfilChainFileMin)
+	}
+}

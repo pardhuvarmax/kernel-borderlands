@@ -29,6 +29,24 @@ known_destinations: []
   # - 10.20.0.5
   # - 192.168.50.0/24
 
+# exfil_chain (default: disabled): tree-level exfiltration-chain ALERT. Raises EXFIL_CHAIN_SUSPECTED
+# once per incident when one process tree (a process and its descendants, including children that exited in the last
+# 120 s) shows secret-file evidence AND a connection to a destination that is NOT in known_destinations. It is an
+# alert only: no zone change, no containment, unless a comm opts in with auto_namespace_on_exfil_chain below.
+# Design and limits: docs/development/exfil-chain-detection-design.md. Off by default because file-plus-network
+# evidence is also produced by ordinary work (ssh and git read ~/.ssh and connect out; backups read /etc and
+# upload): list the destinations you vouch for in known_destinations before enabling it.
+#   file_min:         tree file-dimension score that counts as secret-file evidence (default 60)
+#   include_loopback: count 127.0.0.0/8 destinations as unvouched (default false; the attack lab sets true)
+exfil_chain:
+  enabled: false
+  # file_min: 60
+  # include_loopback: false
+
+# auto_namespace_on_exfil_chain (per-comm, default false, in `policies:` below): with exfil_chain.enabled, apply
+# NAMESPACE containment to a tree flagged EXFIL_CHAIN_SUSPECTED, rooted at that comm. Same opt-in posture as
+# auto_terminate; KB_OBSERVE_ONLY and the allowlist are honoured.
+
 # auto_namespace_on_exfil_beacon (per-comm, default false): opt a process
 # into automatic NAMESPACE containment when internal/detection's
 # beaconing/exfiltration detector (docs/development/control-aads/

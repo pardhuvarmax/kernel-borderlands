@@ -41,7 +41,29 @@ type ProcessPolicy struct {
 	// comment), so auto-enforcement stays behind an explicit per-comm
 	// choice rather than a global default-on behavior.
 	AutoNamespaceOnExfilBeacon bool `yaml:"auto_namespace_on_exfil_beacon"`
+	// AutoNamespaceOnExfilChain opts a comm into automatic NAMESPACE containment when the tree-level
+	// exfiltration-chain detection (docs/development/exfil-chain-detection-design.md) flags a process tree
+	// rooted at it. Off by default, same opt-in posture as AutoTerminate; it has no effect unless the
+	// top-level exfil_chain.enabled is also true.
+	AutoNamespaceOnExfilChain bool `yaml:"auto_namespace_on_exfil_chain"`
 }
+
+// ExfilChainConfig configures the tree-level exfiltration-chain alert (secret-file evidence plus a connection to
+// an unvouched destination inside one process tree). Everything defaults to off/conservative: the detection is
+// disabled unless the operator turns it on, because file-plus-network evidence is also produced by ordinary work
+// (ssh and git read ~/.ssh and connect out; backups read /etc and upload).
+type ExfilChainConfig struct {
+	Enabled bool `yaml:"enabled"`
+	// FileMin is the tree file-dimension score that counts as secret-file evidence (default 60; the credential
+	// reads of the attack-lab corpora score 70).
+	FileMin float64 `yaml:"file_min"`
+	// IncludeLoopback makes loopback destinations count as unvouched. Off by default: a connection to
+	// 127.0.0.0/8 never leaves the host. The attack lab turns it on because every lab destination is loopback.
+	IncludeLoopback bool `yaml:"include_loopback"`
+}
+
+// DefaultExfilChainFileMin is the file-dimension score treated as secret-file evidence when file_min is unset.
+const DefaultExfilChainFileMin = 60.0
 
 type PolicyFile struct {
 	Defaults struct {
@@ -54,6 +76,8 @@ type PolicyFile struct {
 	// (offsite backup host, internal API). Feeds the dest_known feature
 	// (schema v3); never suppresses containment by itself.
 	KnownDestinations []string `yaml:"known_destinations"`
+	// ExfilChain: tree-level exfiltration-chain alert; see ExfilChainConfig. Disabled by default.
+	ExfilChain ExfilChainConfig `yaml:"exfil_chain"`
 }
 
 // Engine only exposes what controlplane.go actually calls today
@@ -70,10 +94,12 @@ type Engine struct {
 	defBor         float64
 	sensitivePaths []string
 	knownDests     []*net.IPNet
+	exfilChain     ExfilChainConfig
 }
 
 func New(path string) (*Engine, error) {
-	e := &Engine{byComm: make(map[string]ProcessPolicy), defSus: 40, defBor: 75}
+	e := &Engine{byComm: make(map[string]ProcessPolicy), defSus: 40, defBor: 75,
+		exfilChain: ExfilChainConfig{FileMin: DefaultExfilChainFileMin}}
 	if path == "" {
 		return e, nil
 	}
@@ -96,6 +122,13 @@ func New(path string) (*Engine, error) {
 	}
 	for _, p := range pf.Policies {
 		e.byComm[p.Comm] = p
+	}
+	e.exfilChain = pf.ExfilChain
+	if e.exfilChain.FileMin <= 0 {
+		e.exfilChain.FileMin = DefaultExfilChainFileMin
+	}
+	if e.exfilChain.Enabled {
+		log.Printf("[Policy] exfil_chain detection ENABLED (file_min=%.0f include_loopback=%v)", e.exfilChain.FileMin, e.exfilChain.IncludeLoopback)
 	}
 	log.Printf("[Policy] loaded %d process policies", len(pf.Policies))
 
@@ -176,6 +209,27 @@ func (e *Engine) DefaultBorderlandsThreshold() float64 { return e.defBor }
 func (e *Engine) AutoTerminate(comm string) bool {
 	if p, ok := e.byComm[comm]; ok {
 		return p.AutoTerminate
+	}
+	return false
+}
+
+// ExfilChain returns the tree-level exfiltration-chain settings (disabled, file_min 60, loopback excluded by
+// default). Safe on a nil Engine.
+func (e *Engine) ExfilChain() ExfilChainConfig {
+	if e == nil {
+		return ExfilChainConfig{FileMin: DefaultExfilChainFileMin}
+	}
+	return e.exfilChain
+}
+
+// AutoNamespaceOnExfilChain reports whether comm opted into automatic NAMESPACE containment on an
+// EXFIL_CHAIN_SUSPECTED alert (off unless listed in policies with auto_namespace_on_exfil_chain: true).
+func (e *Engine) AutoNamespaceOnExfilChain(comm string) bool {
+	if e == nil {
+		return false
+	}
+	if p, ok := e.byComm[comm]; ok {
+		return p.AutoNamespaceOnExfilChain
 	}
 	return false
 }

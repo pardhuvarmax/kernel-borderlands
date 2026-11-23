@@ -69,6 +69,13 @@ type treeNode struct {
 	net      float64
 	seen     time.Time
 	exitedAt time.Time // zero while running
+
+	// Exfiltration-chain evidence (docs/development/exfil-chain-detection-design.md). fileAt is when this node's
+	// file dimension first reached the configured secret-evidence level; destAt when it first connected to an
+	// unvouched destination. Both are kbd ARRIVAL times, not sensor event times, so they are reported as
+	// informational ordering only and never decide the verdict. chainAlerted marks the node an alert was raised for.
+	fileAt, destAt time.Time
+	chainAlerted   bool
 }
 
 type treeCache struct {
@@ -76,6 +83,7 @@ type treeCache struct {
 	now      func() time.Time
 	nodes    map[uint32]*treeNode
 	children map[uint32]map[uint32]struct{}
+	fileMin  float64 // file-dimension score that counts as secret-file evidence (SetFileMin)
 }
 
 func newTreeCache() *treeCache {
@@ -141,6 +149,9 @@ func (t *treeCache) Update(msg *ipc.ProcessStateMsg) (file, net, both float64) {
 	}
 	n.ppid, n.start = ppid, msg.StartTimeNs
 	n.file = maxf(n.file, msg.DimScore[dimFileIdx]) // evidence only goes up
+	if n.fileAt.IsZero() && t.fileMin > 0 && n.file >= t.fileMin {
+		n.fileAt = now
+	}
 	n.net = maxf(n.net, msg.DimScore[dimNetworkIdx])
 	n.seen, n.exitedAt = now, time.Time{}
 	if ppid > 1 {
@@ -185,6 +196,118 @@ func (t *treeCache) live(m *treeNode, now time.Time) bool {
 		return now.Sub(m.exitedAt) <= treeExitedTTL
 	}
 	return now.Sub(m.seen) <= treeStaleTTL
+}
+
+// SetFileMin sets the file-dimension score that counts as secret-file evidence for the exfiltration chain
+// (policy exfil_chain.file_min). Evidence already recorded keeps its timestamp; a lower value only affects
+// processes updated afterwards.
+func (t *treeCache) SetFileMin(v float64) {
+	t.mu.Lock()
+	t.fileMin = v
+	t.mu.Unlock()
+}
+
+// NoteUnvouchedDest records that pid connected to a destination the operator has not vouched for. A node that
+// has not reported a process_state yet is created with an unknown parent; Update fills in the parent later.
+func (t *treeCache) NoteUnvouchedDest(pid uint32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	n, ok := t.nodes[pid]
+	if !ok {
+		if len(t.nodes) >= treeMaxNodes {
+			return // cache full: fail safe, no new evidence
+		}
+		n = &treeNode{}
+		t.nodes[pid] = n
+	}
+	n.seen = now
+	if n.destAt.IsZero() {
+		n.destAt = now
+	}
+}
+
+// ChainEvidence is what an exfiltration-chain verdict was based on.
+type ChainEvidence struct {
+	FileDim        float64 // highest file-dimension score in the subtree
+	FileBeforeDest string  // "yes", "no" or "unknown": arrival order of the two kinds of evidence (informational)
+	TreeNodes      int     // live nodes visited
+}
+
+// CheckChain reports whether the subtree rooted at pid shows secret-file evidence AND a connection to an
+// unvouched destination, and no node in that subtree or among its ancestors has already raised an alert (one alert
+// per incident, not one per ancestor). On true it marks pid as alerted. Needs fileMin to have been set.
+func (t *treeCache) CheckChain(pid uint32) (bool, ChainEvidence) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	var ev ChainEvidence
+	if t.fileMin <= 0 {
+		return false, ev
+	}
+	type item struct {
+		pid   uint32
+		depth int
+	}
+	var fileAt, destAt time.Time
+	haveFile, haveDest := false, false
+	stack := []item{{pid, 0}}
+	visited := 0
+	for len(stack) > 0 && visited < treeMaxVisit {
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		visited++
+		if m, ok := t.nodes[it.pid]; ok && t.live(m, now) {
+			ev.TreeNodes++
+			if m.chainAlerted {
+				return false, ev
+			}
+			if m.file >= t.fileMin {
+				haveFile = true
+				ev.FileDim = maxf(ev.FileDim, m.file)
+				if !m.fileAt.IsZero() && (fileAt.IsZero() || m.fileAt.Before(fileAt)) {
+					fileAt = m.fileAt
+				}
+			}
+			if !m.destAt.IsZero() {
+				haveDest = true
+				if destAt.IsZero() || m.destAt.Before(destAt) {
+					destAt = m.destAt
+				}
+			}
+		}
+		if it.depth < treeMaxDepth {
+			for c := range t.children[it.pid] {
+				stack = append(stack, item{c, it.depth + 1})
+			}
+		}
+	}
+	if !haveFile || !haveDest {
+		return false, ev
+	}
+	// An ancestor that already alerted covers this incident.
+	for p, hops := t.nodes[pid], 0; p != nil && p.ppid > 1 && hops < treeMaxDepth; hops++ {
+		a, ok := t.nodes[p.ppid]
+		if !ok {
+			break
+		}
+		if a.chainAlerted && t.live(a, now) {
+			return false, ev
+		}
+		p = a
+	}
+	switch {
+	case fileAt.IsZero() || destAt.IsZero():
+		ev.FileBeforeDest = "unknown"
+	case !fileAt.After(destAt):
+		ev.FileBeforeDest = "yes"
+	default:
+		ev.FileBeforeDest = "no"
+	}
+	if n, ok := t.nodes[pid]; ok {
+		n.chainAlerted = true
+	}
+	return true, ev
 }
 
 // Exit marks a process as gone; its scores keep counting for treeExitedTTL.

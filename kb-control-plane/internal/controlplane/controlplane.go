@@ -668,7 +668,14 @@ func (cp *ControlPlane) OnProcessState(msg *ipc.ProcessStateMsg) {
 	}
 	// tree_* (schema v4): highest file/network dimension across this
 	// process's parent and siblings, and the lower of the two. See tree.go.
+	chainCfg := cp.exfilChainConfig()
+	if chainCfg.Enabled {
+		cp.tree.SetFileMin(chainCfg.FileMin)
+	}
 	tf, tn, tb := cp.tree.Update(msg)
+	if chainCfg.Enabled {
+		cp.maybeExfilChain(msg.PID)
+	}
 	md["tree_dim_file"] = fmt.Sprintf("%.2f", tf)
 	md["tree_dim_network"] = fmt.Sprintf("%.2f", tn)
 	md["tree_file_net"] = fmt.Sprintf("%.2f", tb)
@@ -798,6 +805,12 @@ func (cp *ControlPlane) OnContainmentAck(msg *ipc.ContainmentAckMsg) {
 func (cp *ControlPlane) OnNetFlow(msg *ipc.NetFlowMsg) {
 	cp.netFlowCache.Store(msg.PID, netFlowSample{Daddr: msg.Daddr, Dport: msg.Dport})
 
+	if chainCfg := cp.exfilChainConfig(); chainCfg.Enabled && cp.unvouchedDest(msg.Daddr, chainCfg) {
+		cp.tree.SetFileMin(chainCfg.FileMin)
+		cp.tree.NoteUnvouchedDest(msg.PID)
+		cp.maybeExfilChain(msg.PID)
+	}
+
 	result := cp.exfilDetector.Observe(msg.PID, msg.Daddr, msg.Dport, msg.TsNs)
 	if result.SampleCount >= detection.MinIntervalSamples {
 		if v, ok := cp.timingCache.Load(msg.PID); !ok || v.(timingSample).Samples <= result.SampleCount {
@@ -863,6 +876,85 @@ func (cp *ControlPlane) OnNetFlow(msg *ipc.NetFlowMsg) {
 	if autoNamespace {
 		cp.autoContain(msg.PID, comm, pb.ContainmentLevel_NAMESPACE, "exfil:beaconing_detected",
 			"NAMESPACE_CONTAIN", "policy:auto_namespace_on_exfil_beacon=true")
+	}
+}
+
+// exfilChainConfig snapshots the tree-level exfiltration-chain settings under the policy lock (they can change on
+// `kbctl policy reload`).
+func (cp *ControlPlane) exfilChainConfig() policy.ExfilChainConfig {
+	cp.policyMu.RLock()
+	defer cp.policyMu.RUnlock()
+	return cp.policy.ExfilChain()
+}
+
+// unvouchedDest reports whether a connection destination counts as network evidence for the exfiltration chain:
+// not in policy known_destinations, not unspecified, and not loopback unless the policy includes loopback.
+func (cp *ControlPlane) unvouchedDest(daddr uint32, cfg policy.ExfilChainConfig) bool {
+	ip := destIP(daddr)
+	if ip.IsUnspecified() || (ip.IsLoopback() && !cfg.IncludeLoopback) {
+		return false
+	}
+	cp.policyMu.RLock()
+	known := cp.policy.IsKnownDestination(ip)
+	cp.policyMu.RUnlock()
+	return !known
+}
+
+// maybeExfilChain raises EXFIL_CHAIN_SUSPECTED once per incident when the process tree rooted at pid shows
+// secret-file evidence and a connection to an unvouched destination (docs/development/exfil-chain-detection-design.md).
+// It is an alert, never a zone change; automatic NAMESPACE containment happens only for a comm that opted in with
+// auto_namespace_on_exfil_chain, through autoContain (allowlist and KB_OBSERVE_ONLY honoured).
+func (cp *ControlPlane) maybeExfilChain(pid uint32) {
+	fire, ev := cp.tree.CheckChain(pid)
+	if !fire {
+		return
+	}
+	comm := ""
+	if v, ok := cp.commCache.Load(pid); ok {
+		comm = v.(string)
+	}
+	dest := "unknown"
+	if v, ok := cp.netFlowCache.Load(pid); ok {
+		nf := v.(netFlowSample)
+		dest = fmt.Sprintf("%s:%d", destIP(nf.Daddr), nf.Dport)
+	}
+	severity := "HIGH"
+	alert := &pb.Alert{
+		AlertId:    fmt.Sprintf("alert-exfilchain-%d-%d", pid, time.Now().UnixNano()),
+		AlertType:  "EXFIL_CHAIN_SUSPECTED",
+		Pid:        pid,
+		Comm:       comm,
+		Confidence: 0.6, // fixed: file-plus-network evidence is also produced by ordinary work (backups, ssh, git)
+		Severity:   severity,
+		Timestamp:  time.Now().UnixNano(),
+		Evidence: []string{
+			fmt.Sprintf("tree_file_dim=%.1f", ev.FileDim),
+			fmt.Sprintf("file_evidence_before_connect=%s", ev.FileBeforeDest),
+			fmt.Sprintf("last_dest=%s", dest),
+			fmt.Sprintf("tree_nodes=%d", ev.TreeNodes),
+		},
+	}
+	if m, matched := findCWPMatch(cp.cwpRegistrySnapshot(), comm); matched {
+		alert.Severity = escalateSeverity(severity)
+		alert.ProtectedWorkload = true
+		alert.OwnerTeam = m.OwnerTeam
+		alert.Justification = m.Justification
+		alert.PolicyId = m.PolicyID
+		severity = alert.Severity
+	}
+	log.Printf("[KB] EXFIL_CHAIN_SUSPECTED PID=%d COMM=%s tree_file_dim=%.1f order=%s dest=%s",
+		pid, comm, ev.FileDim, ev.FileBeforeDest, dest)
+	cp.fanOutAlert(alert)
+	cp.audit.Log("EXFIL_CHAIN_SUSPECTED", fmt.Sprintf("pid=%d comm=%s dest=%s", pid, comm, dest), "SYSTEM_AUTO",
+		fmt.Sprintf("tree_file_dim=%.1f file_evidence_before_connect=%s tree_nodes=%d severity=%s",
+			ev.FileDim, ev.FileBeforeDest, ev.TreeNodes, severity))
+
+	cp.policyMu.RLock()
+	auto := cp.policy.AutoNamespaceOnExfilChain(comm)
+	cp.policyMu.RUnlock()
+	if auto {
+		cp.autoContain(pid, comm, pb.ContainmentLevel_NAMESPACE, "exfil:chain_suspected",
+			"NAMESPACE_CONTAIN", "policy:auto_namespace_on_exfil_chain=true")
 	}
 }
 

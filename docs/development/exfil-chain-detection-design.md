@@ -1,6 +1,7 @@
 # Design: tree-level exfiltration-chain alert, gated by destination novelty
 
-Status: **proposal 2026-11-24, for review. Nothing is implemented.** No wire change, no sensor (`kb-core`) change.
+Status: **implemented 2026-11-24 (control plane only), default disabled; not yet measured.** No wire change, no sensor
+(`kb-core`) change. Differences from the proposal below are listed in section 8.
 Evaluation follows [`detection-evaluation-protocol.md`](detection-evaluation-protocol.md); this is developed on its
 **tuning** set only and scored once on the held-out set.
 
@@ -107,3 +108,28 @@ both. A reader should not be able to mistake "tuned to the lab's destination pla
 3. Held-out run **once** on the frozen implementation; reported per pair with `k of n` and Wilson intervals, including
    the expected miss (`exfil_via_known_host_real`) and the expected false alert (`benign_backup_new_host`).
 4. No claim about production false-alert rates; the benign hours are lab workloads.
+
+## 8. As implemented (2026-11-24) and where it differs from the proposal
+
+Files: `kb-control-plane/internal/controlplane/tree.go` (`SetFileMin`, `NoteUnvouchedDest`, `CheckChain`),
+`controlplane.go` (`maybeExfilChain`, hooks in `OnProcessState` and `OnNetFlow`), `internal/policy/policy.go`
+(`exfil_chain` block, per-comm `auto_namespace_on_exfil_chain`), `config/policy.yaml`, tests in
+`controlplane/exfil_chain_test.go` and `policy/*_test.go`. Alert type `EXFIL_CHAIN_SUSPECTED`, audit action of the same
+name. The full module test suite passes.
+
+Differences, each deliberate:
+1. **Disabled by default** (`exfil_chain.enabled: false`), not alert-on-by-default. Real hosts produce file-plus-network
+   evidence constantly (ssh and git read `~/.ssh` and connect out), so an on-by-default alert would be noise. The
+   shipped config is pinned disabled by `shipped_test.go`.
+2. **Ordering is informational.** The tree records kbd *arrival* times, not sensor event times, so "file evidence before
+   the connect" is reported in the alert (`yes` / `no` / `unknown`) but does not decide the verdict (a read reported
+   after the connect would otherwise be wrongly rejected).
+3. **Volume (condition 3) is not implemented yet.** `BytesSentKiB` arrives in a separate counters message; the alert
+   fires on file evidence plus an unvouched connection only. Volume gating is a later, measured addition.
+4. **Loopback is excluded by default** and included with `include_loopback: true` (the lab sets it; it never ships on).
+5. **One alert per incident:** a node that alerted suppresses alerts for its ancestors and for any node whose subtree
+   contains it; the same pid does not re-alert.
+6. Evidence thresholds use the sensor's file dimension (`file_min`, default 60; the lab's credential reads score 70),
+   not a per-file-type distinction, so any file access scoring at or above `file_min` counts.
+
+Measured on the tuning set: not yet (section 7 acceptance criteria still to be run).

@@ -47,6 +47,9 @@ This is really two separate contracts, not one:
    emitted via `fanOutAlert`, currently only for `BORDERLANDS` zone entry
    (`alert_type: "BORDERLANDS_ENTRY"`). Not part of the `event_type`
    discussion above at all.
+   Other alert types (alert stream only): `EXFIL_BEACON_SUSPECTED` (timing detector) and `EXFIL_CHAIN_SUSPECTED` (tree-level
+   secret-file evidence plus a connection to an unvouched destination; disabled unless `policy.yaml` `exfil_chain.enabled`;
+   see `docs/development/exfil-chain-detection-design.md`). Neither changes a zone.
 
 ## The open question this doc used to end on
 
