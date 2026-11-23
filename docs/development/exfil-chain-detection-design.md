@@ -1,0 +1,109 @@
+# Design: tree-level exfiltration-chain alert, gated by destination novelty
+
+Status: **proposal 2026-11-24, for review. Nothing is implemented.** No wire change, no sensor (`kb-core`) change.
+Evaluation follows [`detection-evaluation-protocol.md`](detection-evaluation-protocol.md); this is developed on its
+**tuning** set only and scored once on the held-out set.
+
+## 1. Problem, with the numbers behind it
+
+On the tuning set (protocol section 8), the credential-theft and exfiltration attacks (`exfil_small_real`,
+`exfil_bulk_real`, `exfil_staging`) reach SUSPICIOUS through `CRED_FILE_ACCESS` or `SHELL_SPAWN` but never BORDERLANDS, so
+they are alerted at best and never contained (0 of 90 attack executions contained except `memory_exploit`). Escalating
+"secret read + network" is not safe by itself: the matched benign work shows the **same** tree evidence
+(`tree_file_net` = 15 for the exfiltration attacks and for `benign_backup_remote`; `benign_backup_bulk` in some runs).
+The sensor also cannot link the pieces: in `exfil_small_real` the secrets are read by `sudo tar` and the upload is sent
+by the payload's own process, so a per-process rule never sees both. What separates the designed pairs is the
+**destination** (and volume), which the sensor does not see but the control plane already derives
+(`dest_class`, `dest_known` against `policy.yaml` `known_destinations`, `BytesSentKiB`).
+
+## 2. Proposal
+
+A new control-plane detection, in `kbd` (Go), evaluated on each `process_state` for a process tree:
+
+> **EXFIL_CHAIN_SUSPECTED** when, within one process tree (a root and its descendants, including children that exited in
+> the last 120 s, exactly the existing `tree.go` aggregate), **all** hold:
+> 1. secret-file evidence: the tree's file dimension is at or above the credential-access level (`tree_dim_file` >= the
+>    level `CRED_FILE_ACCESS` produces; 70 in the lab corpora);
+> 2. network evidence: a connection by some process in the tree to a destination that is **not** in `known_destinations`
+>    (`dest_known` = 0) and not loopback-excluded by policy (see 5);
+> 3. volume: `BytesSentKiB` summed over the tree is at least a configurable floor (default off = not required), only
+>    when the sensor ran with `KB_BYTES_SENT=1`; with no data the condition is "unknown" and does not by itself
+>    suppress or trigger;
+> 4. ordering: the secret read precedes the connection (the sensor already orders events per process; across the tree,
+>    use first-seen timestamps of the two kinds of evidence).
+
+**Output: an alert, not a zone change.** It raises `pb.Alert{AlertType: "EXFIL_CHAIN_SUSPECTED", Severity: "HIGH"}` through
+the existing `fanOutAlert`, writes an audit row (`EXFIL_CHAIN_SUSPECTED`, with the tree root, the evidence values and
+the destination), and is rate-limited per tree like `exfilAlertMinInterval`. It does **not** set BORDERLANDS and does not
+change the sensor's zone for any process.
+
+**Enforcement: opt-in per comm, default off**, the same posture as `auto_terminate` and
+`auto_namespace_on_exfil_beacon` (`policy.yaml`): a new `auto_namespace_on_exfil_chain` per-comm flag (default false)
+applies NAMESPACE containment to the tree root, with `OBSERVE_ONLY_WOULD_*` honoured, through the existing enforcement
+path (`enforcement/`, which keeps CPM/CWP protections, PID 1, kernel threads and the confidence gate). Nothing is
+contained automatically by default.
+
+## 3. Why this shape (and what it deliberately does not do)
+
+- **No sensor or wire change.** The 40-byte `ZoneTransition` frame and the 128-byte `ProcessState` are untouched; every
+  input already exists in `kbd` (`treeCache`, `netFlowCache`, `IsKnownDestination`, counters).
+- **`known_destinations` stays an input feature that never suppresses containment** (its documented contract in
+  `policy.yaml`). Here it only *withholds a new alert* for a vouched destination; it does not turn off any existing
+  zone, alert or containment.
+- **Alert-first** because the benign twin is indistinguishable on file+network evidence. With `known_destinations` empty
+  (the default), every destination is "unknown", so a remote backup raises the alert too. That is acceptable as an alert
+  and would not be as an automatic action, hence opt-in enforcement.
+
+## 4. Expected behaviour on the lab's pairs (to be measured, not assumed)
+
+| Scenario | Set | Expected alert | Why |
+| --- | --- | --- | --- |
+| `exfil_small_real`, `exfil_bulk_real`, `exfil_staging` (sends nothing: expected **no** alert on condition 2/3) | tuning | yes, yes, no | secrets + unknown destination (+ volume) |
+| `benign_backup_remote`, `benign_backup_bulk` | tuning | no **only if** their hosts are in `known_destinations`; otherwise yes | same evidence as the attacks |
+| `exfil_via_known_host_real` | held-out | **no** (missed by construction) | destination is vouched; the documented limit of destination gating |
+| `benign_backup_new_host`, `benign_telemetry_new_host` | held-out | yes (a false alert) | unknown destination, benign |
+| `credential_access`, `privilege_escalation`, `evasion_slow`, `memory_exploit` | tuning | no (condition 2 absent) | no outbound connection to an unknown host |
+| every other benign family | tuning | no | no secret evidence |
+
+The held-out pairs are the honest test: one is missed and one is falsely alerted **by design**, and the report states
+both. A reader should not be able to mistake "tuned to the lab's destination plan" for general detection.
+
+## 5. Risks and open questions (decide before implementation)
+
+1. **Lab labels leak through the destination plan.** Setting `known_destinations` to the benign hosts (127.0.0.3/.5)
+   tells the detector which side is benign. The attack-lab README already calls this out for `known_destinations`. The
+   evaluation must report results **with and without** the benign hosts listed, and the held-out `*_new_host` /
+   `*_known_host` scenarios exist to expose it. Open: do we list them for the tuning measurement at all?
+2. **Loopback and private destinations.** Every lab destination is loopback, which a real deployment would not alert on.
+   Open: exclude loopback (as `dest_class` allows) in production policy, and have the lab override it with an explicit
+   setting so the measurement stays possible, without that override ever shipping in the default.
+3. **Tree attribution of long-lived shells and containers.** An interactive shell tree that reads `/etc/shadow` and
+   later connects out would alert. That is intended, but the alert text must name the evidence so an operator can
+   judge it, and the per-tree rate limit must hold.
+4. **Order condition across processes** uses first-seen times, which can be wrong under heavy event drops
+   (`telemetry_gap`). When a gap is flagged, the alert should say so and not claim ordering.
+5. **PID reuse:** tree keys must use the existing start-time guard (`VerifyStartTime`), as the zone path does.
+6. **Safety review:** the enforcement part reuses the existing path and gates; the review needed is for the new policy
+   key, its default (false), and the audit/alert contract, not for a new kill path.
+
+## 6. Implementation outline (after approval)
+
+- `internal/controlplane/tree.go`: an accessor for the subtree's first-seen secret-evidence time, connection
+  destination(s) and summed `BytesSentKiB` (new fields on `treeNode`, set in `Update`).
+- `internal/controlplane/controlplane.go`: evaluate on `OnProcessState` after `treeCache.Update`; alert, audit, rate-limit;
+  optional per-comm action through the existing enforcement call used by `EXFIL_BEACON_SUSPECTED`.
+- `internal/policy/policy.go`: `AutoNamespaceOnExfilChain` per-comm flag (default false), `config/policy.yaml` comment,
+  `policy_test.go`/`shipped_test.go` (shipped config must keep it false).
+- Tests: table-driven replay of the lab corpora's process trees (the existing `replay_test.go` pattern), plus unit tests
+  for each condition and for the default-off behaviour.
+- Docs: `docs/architecture/kbd-contracts.md` (new alert type), this document, the protocol doc's results, `CHANGELOG.md`.
+
+## 7. Acceptance (set now, before any measurement)
+
+1. Default configuration behaviour is unchanged: no new automatic action, no new zone change, shipped tests green.
+2. On the tuning set: the alert fires for `exfil_small_real` and `exfil_bulk_real` in at least 9 of 10 runs each with the
+   benign hosts listed, and does not fire for the other tuning families; the numbers are also reported without the
+   benign hosts listed.
+3. Held-out run **once** on the frozen implementation; reported per pair with `k of n` and Wilson intervals, including
+   the expected miss (`exfil_via_known_host_real`) and the expected false alert (`benign_backup_new_host`).
+4. No claim about production false-alert rates; the benign hours are lab workloads.
