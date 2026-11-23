@@ -34,8 +34,17 @@ in-container shell looks like an operator shell and the shell-spawn rule is off 
 examined, the victim container's 97 processes produced 2 sensor transitions (a `wget` to OBSERVED on outbound connect,
 a `python3` to OBSERVED), and its 32 shells produced none. **Consequence: the LID-DS "attack children stayed SAFE" view
 understates what KB does for a non-tty service container; it must not be read as a miss of the shell-spawn rule.**
-Proposed A/B (not run; the clone is busy with batch 4): rerun one scenario with `tty=False` in a clone-only copy of
-`dockerize.py` and compare. Side note: the audit log recorded 0 entries for that EPS run, so the audit view shows only
+**A/B run 2026-11-23 (clone `kbvm-pilot`, observe-only, `tty=False` via an env-gated clone-only patch of `dockerize.py`,
+EPS_CWE-434 and ZipSlip, 5 repeats each, seed 21, same victim images):** victim shells (`sh`/`bash`/`dash`) that reached
+SUSPICIOUS or higher: **tty 0 of 515 (normal) and 0 of 260 (exploit); no-tty 346 of 347 (normal) and 90 of 91
+(exploit)**. The cause is confirmed. It does **not** make the rule discriminating for EPS: its *normal* workload spawns
+shells too (the converter runs `sh -c`), so normal runs flag about 69 shells per run against about 18 per exploit run (the
+exploit windows are about half as long). ZipSlip has no shells (Java), so it is unchanged. Audit entries per scenario are
+comparable between the two settings (ZipSlip 1119 vs 1357 normal, 993 vs 1087 exploit), i.e. no new effect there. Corpus:
+`~/kb-lidds-pilot-20261119/clone-corpora/batch5-notty/` (checksums alongside). Descriptive; 5 repeats per cell.
+The `shell_spawn` rule is therefore a real signal for non-tty service containers but, by itself, it flags a service whose
+normal job is spawning shells as strongly as it flags its compromise; a context condition (parent, arguments, what the
+shell then does) is the lever, to be developed on the tuning set under section 4. Side note: the audit log recorded 0 entries for that EPS run, so the audit view shows only
 transitions that the sensor reported for attributed pids.
 
 ## 1. Ground truth
