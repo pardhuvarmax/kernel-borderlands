@@ -1,4 +1,0 @@
-# Known, accepted finding: a development-only ed25519 host key was committed in c799a55 (2026-08-27) and
-# removed afterwards. It stays in history; it was never installed on any known host and is treated as public.
-# Format: <commit>:<file>:<rule-id>:<start-line>
-c799a55a448c3b13e166601ec22c52e6b17f0c7e:kb-control-plane/internal/controlplane/ssh_host_ed25519_key:private-key:1

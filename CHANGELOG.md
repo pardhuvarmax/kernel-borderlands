@@ -8,7 +8,7 @@ All notable changes to the **Kernel Borderlands** project are documented below.
 
 ### Security
 
-- **Removed a committed development SSH host key and an empty `authorized_keys`** (`kb-control-plane/internal/controlplane/`; added in c799a55, 2026-08-27, untracked from now on; both were leftovers of the removed in-`kbd` SSH server and are not in the packages). The key stays in git history and must be treated as public. Its fingerprint (`SHA256:2wRiGFu8ODY6M5dQVBTzpYBEc6jseJ3m6ldyE7XUHjE`) does not match any host key on the attack-lab clone; no production host was found using it (the server generated its own key under `/etc/kb/`). A CI `secret-scan` job (gitleaks over the full history, `.gitleaksignore` for this one accepted finding) now guards against a repeat. Developer: Pardhu.
+- **Removed a committed development SSH host key and an empty `authorized_keys`, from the tree and from git history** (`kb-control-plane/internal/controlplane/`; tracked since an early commit on 2026-08-27, both were leftovers of the removed in-`kbd` SSH server and are not in the packages). History was rewritten with `git filter-repo` (every commit hash from that date on changed; a pre-rewrite bundle is kept off-repo). Anyone with an older clone or a fork still holds the key, so it must be treated as public: its fingerprint (`SHA256:2wRiGFu8ODY6M5dQVBTzpYBEc6jseJ3m6ldyE7XUHjE`) matches no host key on the attack-lab clone, and no production host was found using it (the server generated its own key under `/etc/kb/`). A CI `secret-scan` job (gitleaks over the full history) now guards against a repeat. Developer: Pardhu.
 
 ### Changed
 
