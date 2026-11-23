@@ -6,6 +6,10 @@ All notable changes to the **Kernel Borderlands** project are documented below.
 
 ## [Unreleased] - 2026-11-01
 
+### Security
+
+- **Removed a committed development SSH host key and an empty `authorized_keys`** (`kb-control-plane/internal/controlplane/`; added in c799a55, 2026-08-27, untracked from now on; both were leftovers of the removed in-`kbd` SSH server and are not in the packages). The key stays in git history and must be treated as public. Its fingerprint (`SHA256:2wRiGFu8ODY6M5dQVBTzpYBEc6jseJ3m6ldyE7XUHjE`) does not match any host key on the attack-lab clone; no production host was found using it (the server generated its own key under `/etc/kb/`). A CI `secret-scan` job (gitleaks over the full history, `.gitleaksignore` for this one accepted finding) now guards against a repeat. Developer: Pardhu.
+
 ### Changed
 
 - **Attack lab: offline kit and plan for comparing KB with Falco and Tetragon** (`scripts/attack-lab/comparison/`: `scenario_behaviours.yaml`, `falco_kblab_rules.yaml`, `tetragon/*.yaml`, `compare.py`, `tests/test_comparison.py`, `README.md`): ground truth for all 30 scenarios in terms of observable primitives (which should alert, which are hard negatives, matched pairs), draft detect-only Falco rules and observe-only Tetragon TracingPolicies per primitive, and a script that validates the drafts against `payloads.py`, predicts which rules should fire per scenario, attributes each tool's JSON alerts to lab executions and scores recall, false positives (hard negatives separately) and time to first alert. Predictions recorded before any run: single-event Falco rules alert on 12 of 14 attacks, miss both beacons (a fixed interval is a window, not an event) and alert on 7 of the 11 hard negatives (every one that reads a secret). **Not run against either tool:** the rule and policy syntax is written from documentation and must be validated on a throwaway clone (the README lists the VERIFY lines); the install needs the operator's approval. License rule stated: KB is GPL-3.0, ideas and documented behaviour only, no copied code. 8 offline tests pass. (PardhuVarma Konduru)
