@@ -253,6 +253,12 @@ schema 7. Kept locally in `~/kb-lidds-pilot-20261119` (not in the repo).
 - The capture is host-wide: most SUSPICIOUS/BORDERLANDS events in each window are the lab's own
   processes (`sudo`, `python3`, `sshd`, `gnome-shell`), i.e. the background noise `analyze.py` counts.
 
+**Caveat on every detection view in this document (found 2026-11-23):** LID-DS starts all containers with `tty=True`
+(`lid_ds/sim/dockerize.py`). The sensor treats a shell with a controlling tty as an operator and clears
+`SPAWNED_SHELL` (`kbd_sensor.c`), so the `shell_spawn_suspicious` rule cannot fire for any in-container shell in this
+dataset. Process-zone results here therefore understate shell-spawn detection for ordinary non-tty service containers.
+See `detection-evaluation-protocol.md` section 0.
+
 **NOT DEMONSTRATED:** that KB misses this exploit in general (one run, one seed; rules that fire outside
 the snapshots are invisible without the audit export), the JVM false-positive rate, or anything about
 the other 12 scenarios. **INFERRED:** the shell chain stays SAFE because each process is short-lived and

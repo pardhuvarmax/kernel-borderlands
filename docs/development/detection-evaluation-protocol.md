@@ -25,8 +25,18 @@ SUSPICIOUS; `CRED_FILE_ACCESS`, `MULTI_ANOMALY` and `SHELL_SPAWN` also appear. S
 **rule matches on executable-memory behaviour that JIT runtimes do legitimately**, which is tunable by rule, not a
 score threshold. Two gaps follow, both proposals and not yet changes: (1) the audit log and the event metadata do not
 record the reason or chain, which is why this needed the journal; recording them would make per-rule evaluation
-possible; (2) it is not yet established why a web server spawning `bash`/`cat`/`whoami` did not reach SUSPICIOUS
-through the `SHELL_SPAWN` rule in the LID-DS runs (needs a trace, section 7 step 3).
+possible; (2) **Why shells spawned by a compromised web server did not reach SUSPICIOUS in the LID-DS runs: traced, and it is a
+test artifact.** The rule chain works (shell exec sets `SPAWNED_SHELL`; `first_anomaly_observed` takes SAFE to OBSERVED;
+`shell_spawn_suspicious` takes OBSERVED to SUSPICIOUS; the sensor journal shows it firing for host shells, 3 times in one
+EPS run window). But `kbd_sensor.c` clears `SPAWNED_SHELL` when the exec has a controlling tty ("a shell on a controlling
+tty is an operator"), and LID-DS starts every container with `tty=True` (`lid_ds/sim/dockerize.py`). So in LID-DS every
+in-container shell looks like an operator shell and the shell-spawn rule is off for the whole dataset. In the EPS run
+examined, the victim container's 97 processes produced 2 sensor transitions (a `wget` to OBSERVED on outbound connect,
+a `python3` to OBSERVED), and its 32 shells produced none. **Consequence: the LID-DS "attack children stayed SAFE" view
+understates what KB does for a non-tty service container; it must not be read as a miss of the shell-spawn rule.**
+Proposed A/B (not run; the clone is busy with batch 4): rerun one scenario with `tty=False` in a clone-only copy of
+`dockerize.py` and compare. Side note: the audit log recorded 0 entries for that EPS run, so the audit view shows only
+transitions that the sensor reported for attributed pids.
 
 ## 1. Ground truth
 
