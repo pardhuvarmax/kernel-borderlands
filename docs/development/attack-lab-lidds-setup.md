@@ -353,10 +353,25 @@ exploit step):**
   false-alarm pattern to quantify. The "first SUSPICIOUS+ after the step" is about 0 s for these only because
   the processes were already flagged before the step.
 
-**NOT DEMONSTRATED:** a detection rate or a false-alarm rate (too few runs); what rules or containment would
-have done (this view is the process zones, not the audit log, which exported in the later corpora and was not
-read); anything about CVE-2020-13942 and CVE-2020-23839, or the two `ubuntu:13.04` scenarios. **INFERRED:**
-the JVM/Apache/Node/Ruby BORDERLANDS comes from their JIT/executable-memory behaviour; not isolated by a test.
+**Audit log (OBSERVED; `kbd_audit` on each execution record, entries attributed by the runner to the
+execution's pids and window):** only two kinds of entry appear in these runs, zone transitions
+(`ZONE_SAFE_TO_SUSPICIOUS`, `ZONE_SUSPICIOUS_TO_BORDERLANDS`, `ZONE_SAFE_TO_BORDERLANDS`) and, in observe-only
+mode, `OBSERVE_ONLY_WOULD_CGROUP_THROTTLE`, the containment KB would have applied to a process that reached
+BORDERLANDS. There is no would-terminate and no other action. Across the pilot the would-throttle count is
+**418 in normal executions and 490 in exploit executions**, so under enforcement the benign server workloads
+would have been throttled as well: normal runs with would-throttle entries were CVE-2020-9484 (18),
+CVE-2019-5418 (14), CVE-2018-3760 (8), ZipSlip (166), PHP_CWE-434 (16 and 22), CWE-89 (15 and 10),
+CVE-2020-13942 (130) and CVE-2020-23839 (19); normal runs with none were CVE-2012-2122, CVE-2017-7529,
+CVE-2017-12635_6 (5 SAFE-to-SUSPICIOUS transitions only), EPS_CWE-434 and Juice-Shop. CouchDB's exploit is the
+one that stands apart in the audit as in the process view (101 SAFE-to-SUSPICIOUS and 2 would-throttle against
+5 and 0 in its normal run). This is the false-containment side of the earlier observation that server
+runtimes reach BORDERLANDS by themselves; it is counted in entries, not in rates, and no enforcement run was
+made.
+
+**NOT DEMONSTRATED:** a detection rate or a false-alarm rate (too few runs); the effect of rules other than
+these zone transitions (none appeared in the audit); enforcement behaviour (all runs were observe-only);
+anything about CVE-2020-13942 and CVE-2020-23839, or the two `ubuntu:13.04` scenarios. **INFERRED:** the
+JVM/Apache/Node/Ruby BORDERLANDS comes from their JIT/executable-memory behaviour; not isolated by a test.
 
 ## Documentation consulted
 
