@@ -65,3 +65,11 @@ def test_main_fails_loudly_on_a_journal_without_transitions(tmp_path):
     j = tmp_path / "j.txt"
     j.write_text("1000.0 host x: nothing here\n")
     assert rt.main(["--corpus", str(corpus), "--journal", str(j)]) == 2
+
+
+def test_summarize_accepts_synthetic_runner_records_with_kind_and_scenario():
+    ts = list(rt.parse_journal(J))
+    recs = [{"scenario": "credential_access", "kind": "attack", "pids": [11], "start_ns": 1000 * SEC, "end_ns": 1002 * SEC}]
+    per, _ = rt.attribute(ts, recs)
+    res = rt.summarize(recs, per)
+    assert res[("credential_access", "attack")]["runs"] == 1

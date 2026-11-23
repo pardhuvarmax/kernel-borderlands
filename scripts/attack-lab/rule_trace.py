@@ -71,7 +71,8 @@ def summarize(records, per_record):
     for r, ts in zip(records, per_record):
         if r.get("mode") == "exploit" and r.get("attack_ok") is not True:
             continue
-        key = (r.get("lidds_scenario") or r.get("scenario"), r["mode"])
+        # LID-DS records carry mode/lidds_scenario; the synthetic runner's carry kind/scenario.
+        key = (r.get("lidds_scenario") or r.get("scenario"), r.get("mode") or r.get("kind"))
         e = res.setdefault(key, {"runs": 0, "rules": collections.Counter(), "comms": collections.Counter()})
         e["runs"] += 1
         for t in ts:

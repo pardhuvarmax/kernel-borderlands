@@ -135,3 +135,37 @@ descriptive: different tools have different units of alert.
    raised, why JIT runtimes cross the score threshold on their own) and make changes under section 4.
 4. Freeze; collect the held-out set once; score; report with intervals.
 5. Run the external LID-DS set once on the final configuration; report separately.
+
+## 8. Baseline on the tuning set (collected 2026-11-23/24; frozen configuration; nothing tuned yet)
+
+Corpus: `~/kb-lidds-pilot-20261119/clone-corpora/batch6-tuning/corpus/20261123T232459/` (checksums in
+`../tuning.sha256`): clone `kbvm-pilot`, kbd observe-only, schema 7, `KB_SENSOR_EXIT_STATE=all`, `KB_BYTES_SENT=1`, the 21
+tuning scenarios of section 2 at 10 runs each (210 executions, seed 1), 409,840 events, 0 stream gaps, audit export
+ok. Produced by `analyze.py` and `rule_trace.py`. These are **tuning-set numbers; they are not results**, and the
+held-out set has not been run.
+
+Reached SUSPICIOUS or higher (alert level) / reached BORDERLANDS (the level at which enforcement acts), `k of 10`:
+
+| Attack | SUSPICIOUS+ | BORDERLANDS | Rule that did it |
+| --- | --- | --- | --- |
+| `credential_access`, `exfil_small_real`, `exfil_bulk_real`, `privilege_escalation`, `evasion_slow` | 10/10 each | 0/10 each | `CRED_FILE_ACCESS` |
+| `exfil_staging` | 10/10 | 0/10 | `SHELL_SPAWN` (and credential access) |
+| `memory_exploit` | 10/10 | **10/10** | `ANON_EXEC_MAPPING` then `RWX_MEMORY` |
+| `c2_beacon_real`, `network_c2` | **0/10** | 0/10 | stops at OBSERVED (`OUTBOUND_CONNECT`/first anomaly) |
+
+Attacks overall: SUSPICIOUS+ 70/90 (78 %, Wilson 95 % [0.68, 0.85]); BORDERLANDS (would contain) 10/90 (all
+`memory_exploit`). Time from the first malicious action to the first zone audit entry: median 25 ms, max 8.0 s (n = 63
+flagged attacks that produced an audit entry).
+
+Benign: SUSPICIOUS+ 50/120 (42 %, [0.33, 0.51]); BORDERLANDS 0/120. The five flagged families are the designed hard
+negatives that touch credential files (`benign_admin_privileged`, `benign_backup_bulk`, `benign_backup_etc`,
+`benign_backup_remote`, `benign_credential_audit`), each 10/10, all through the **same** `CRED_FILE_ACCESS` rule that
+catches the attacks; the other seven benign families are 0/10.
+
+Reading, per the protocol's definitions: at alert level the detector separates credential-touching attacks from
+non-credential benign work, but **not** from credential-touching benign work (same rule, same outcome, by design of
+the matched pairs). At the level enforcement acts on, there are **0 false containments in 120 benign runs but only 1 of 9
+attack techniques is contained**, and both C2 beacon scenarios are not even alerted. The levers this points to, to be
+developed on the tuning set only (section 4): escalation of credential access followed by an outbound connection or
+bytes sent to BORDERLANDS (the exfiltration chain) without escalating `benign_backup_remote`; and a path for periodic
+beaconing to reach SUSPICIOUS. Not claimed: any rate beyond these tuning scenarios, or anything about enforcement.
