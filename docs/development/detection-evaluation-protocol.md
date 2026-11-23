@@ -9,14 +9,24 @@ learned policy. The learned policy keeps its own gates in
 supplies the data split, metrics and rules those gates are evaluated with. Scenario definitions:
 `scripts/attack-lab/README.md`, `runner.py --list`. Real-exploit data: [`attack-lab-lidds-setup.md`](attack-lab-lidds-setup.md).
 
-## 0. Precondition (open question, blocks any change to detector behaviour)
+## 0. Resolved question: what drives zones (the specification is right)
 
-The specification (`docs/specifications/kernel_borderlands_specification.md`, section C) says the composite score is
-**advisory only** and that zone transitions come **only** from sequence checks and rule matches. The pilot audit
-(`kbd_audit`, LID-DS batch `default6`) shows every zone transition with reason `behavioral_threshold` and a score in
-the subject (e.g. `java` score 9.87, SAFE -> SUSPICIOUS -> BORDERLANDS within 1 ms in a *normal* run). One of the two is
-wrong. Per CLAUDE.md the code is not assumed to be right: **the owner must say which is authoritative** before
-thresholds, rules or scoring are changed. Measuring (sections 1 to 5) does not need the answer.
+An earlier draft of this document claimed the code contradicted the specification (section C: the composite score is
+advisory only; zone transitions come only from sequence checks and rule matches). **That claim was wrong and is
+withdrawn.** The audit reason `behavioral_threshold` is a hard-coded label for every zone transition
+(`internal/audit/audit.go`, `LogZoneTransition`), not evidence of a score threshold. Zones are decided in the sensor
+(`kb-core/userspace/sensor/kbd_sensor.c`: `next_zone = map_state_to_zone(record->state)`) from the behaviour state
+machine, which is rule and chain based; the score is copied into the message as advisory data.
+
+What actually fired in the LID-DS pilot (sensor journal on the clone, `[BEHAVIOR ENGINE]` lines, aggregated; host-wide,
+so it includes the lab's own `python3`/`sudo` activity): `RWX_MEMORY` (chain `rwx_memory_abuse`) takes `java` and the
+`gjs`/`gnome-shell` desktop processes SUSPICIOUS to BORDERLANDS; `ANON_EXEC_MAPPING` takes `java` and `chromium` to
+SUSPICIOUS; `CRED_FILE_ACCESS`, `MULTI_ANOMALY` and `SHELL_SPAWN` also appear. So the benign-runtime false alarms are
+**rule matches on executable-memory behaviour that JIT runtimes do legitimately**, which is tunable by rule, not a
+score threshold. Two gaps follow, both proposals and not yet changes: (1) the audit log and the event metadata do not
+record the reason or chain, which is why this needed the journal; recording them would make per-rule evaluation
+possible; (2) it is not yet established why a web server spawning `bash`/`cat`/`whoami` did not reach SUSPICIOUS
+through the `SHELL_SPAWN` rule in the LID-DS runs (needs a trace, section 7 step 3).
 
 ## 1. Ground truth
 
@@ -89,7 +99,7 @@ descriptive: different tools have different units of alert.
 
 ## 7. Order of work
 
-1. Owner answers the section 0 question.
+1. (Done: section 0.) Decide whether to record rule reason and chain in the audit log and event metadata, so every rate can be broken down per rule.
 2. Freeze the baseline configuration; collect the tuning set (10 runs per scenario) and the benign hours.
 3. Diagnose misses and false alarms on the tuning set only (for example why a web server spawning a shell is not
    raised, why JIT runtimes cross the score threshold on their own) and make changes under section 4.
