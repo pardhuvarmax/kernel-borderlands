@@ -133,3 +133,40 @@ Differences, each deliberate:
    not a per-file-type distinction, so any file access scoring at or above `file_min` counts.
 
 Measured on the tuning set: not yet (section 7 acceptance criteria still to be run).
+
+## 9. Tuning-set measurement (2026-11-24; clone `kbvm-pilot`; tuning data, not results)
+
+Setup: locally built `kbd` (static, clone-only systemd drop-in; the packaged binary untouched), kbd observe-only,
+`exfil_chain.enabled: true`, `include_loopback: true`, `file_min` 60, the same 21 tuning scenarios x10 and seed 1 as the
+frozen baseline (protocol section 8), schema 7, `KB_SENSOR_EXIT_STATE=all`, `KB_BYTES_SENT=1`. **Config B**: no
+`known_destinations`. **Config A**: `127.0.0.3` and `127.0.0.5` (the benign lab hosts) vouched for. Corpora with checksums:
+`~/kb-lidds-pilot-20261119/clone-corpora/batch7-exfilchain/corpus-{B,A}` (455,144 and 493,153 events, 0 stream gaps,
+audit export ok, 0 out-of-memory kills). Counted: executions with at least one `EXFIL_CHAIN_SUSPECTED` audit entry, `k of 10`,
+95 % Wilson interval.
+
+| Scenario | B: none vouched | A: benign hosts vouched |
+| --- | --- | --- |
+| `exfil_small_real`, `exfil_bulk_real` | 10/10 each [0.72, 1.00] | 10/10 each |
+| `exfil_staging` | 10/10 | 10/10 |
+| `evasion_slow` | 5/10 [0.24, 0.76] | 5/10 |
+| `credential_access`, `privilege_escalation`, `memory_exploit`, `c2_beacon_real`, `network_c2` | 0/10 each [0.00, 0.28] | 0/10 each |
+| `benign_backup_remote`, `benign_backup_bulk` | **10/10 each** (false alerts) | 0/10 each |
+| the other ten benign families | 0/10 each | 0/10 each |
+| **Attacks / benign alerted** | 35/90 [0.29, 0.49] / **20/120 [0.11, 0.24]** | 35/90 / **0/120 [0.00, 0.03]** |
+
+Against section 7: (1) default behaviour unchanged: shipped tests green and the feature is off in the shipped config
+(the baseline run was not repeated with the feature off, because nothing in the default path changed); (2) `exfil_small_real`
+and `exfil_bulk_real` alert in 10/10 in both configurations (criterion met). The "no alert on the other tuning families"
+part is **not** met as written, and two predictions in section 4 were wrong: `exfil_staging` (10/10) and `evasion_slow`
+(5/10) alert, because both make connection attempts (the lab's staging attempts a connect to a loopback host with no
+listener, which is network evidence). They are attack scenarios, so these are plausibly true positives, but they were not
+predicted and the criterion text stands unmet; (3) the held-out run has **not** been done.
+
+**Reading, and the caveat that matters most.** The 20/120 to 0/120 change between B and A is produced by vouching for
+exactly the hosts the benign scenarios use. It shows the gate works as designed, **not** that false alerts are low in
+general: it is the label leak section 5.1 warned about. The honest false-alert number for an operator who has not listed
+their backup host is configuration B (20/120). The held-out `benign_backup_new_host` / `benign_telemetry_new_host`
+(unvouched benign destinations) and `exfil_via_known_host_real` (attack to a vouched host, missed by construction) are the
+test of generalisation and are still to be run, once, on this frozen implementation. Not changed by the feature: zones,
+containment, and the five attacks that make no unvouched connection (credential access, privilege escalation, memory
+exploit, both C2 scenarios), which stay as in the baseline.
