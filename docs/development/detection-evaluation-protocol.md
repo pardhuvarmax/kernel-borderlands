@@ -184,3 +184,26 @@ entropy-only alert would raise the heartbeat as often as the beacon: it would tr
 attack alerts, with no separation. Consequence: the beacon misses are a documented blind spot for steady beacons, not a
 tuning defect; the separating information for this pair is context (process, file access, destination), which is a
 policy-layer design and not an entropy threshold. No product change was made.
+
+## 9. Held-out run for the exfil-chain alert: pre-registered 2026-11-26 (before any held-out data was collected)
+
+Implementation frozen at commit `9d0a1d9` (`kbd` built from that source, static, clone-only drop-in), tuning results in
+`exfil-chain-detection-design.md` section 9. No change to code, policy defaults or thresholds between that measurement
+and this run. Held-out scenarios exactly as in section 2: attacks `credential_dump`, `exfil_slow_real`,
+`exfil_via_known_host_real`, `c2_beacon_via_known_host_real`, `process_injection`; benign `benign_credential_report`,
+`benign_backup_new_host`, `benign_heartbeat_new_host`, `benign_telemetry_new_host`. 20 runs each (180 executions per
+configuration), seeds 9001 (config A) and 9002 (config B), on clone `kbvm-pilot`, observe-only, `include_loopback: true`,
+`file_min` 60. **Config A** vouches `127.0.0.3` and `127.0.0.5` (the lab's `KNOWN_HOSTS`, the configuration the
+destination-mix scenarios are designed for); **config B** vouches nothing. Both are run, once each, and both are reported;
+neither is chosen after seeing results. Measure: executions with at least one `EXFIL_CHAIN_SUSPECTED` audit entry, `k of 20`
+with 95 % Wilson intervals, per scenario and per pair.
+
+Expected before running (so a surprise is visible): under A, `exfil_via_known_host_real` and
+`c2_beacon_via_known_host_real` go to a vouched host and are **missed** (0 alerts; the design's stated limit); the
+`*_new_host` benign scenarios use unvouched hosts and are **falsely alerted** if they read secret files (the credential
+evidence condition decides: `benign_backup_new_host` should alert, `benign_telemetry_new_host` and
+`benign_heartbeat_new_host` should not, they read no secrets); `credential_dump` and `process_injection` make no
+unvouched connection and should not alert. `exfil_slow_real` (secrets, slow upload to an unvouched host) should alert.
+Under B every one of these destinations is unvouched. Not claimed whatever the outcome: a production false-alert rate, or
+generalisation beyond these scenario families. After this run the held-out set is spent for this implementation; any
+later change is evaluated on a newly registered set.
