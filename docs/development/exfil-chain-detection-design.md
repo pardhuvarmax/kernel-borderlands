@@ -170,3 +170,41 @@ their backup host is configuration B (20/120). The held-out `benign_backup_new_h
 test of generalisation and are still to be run, once, on this frozen implementation. Not changed by the feature: zones,
 containment, and the five attacks that make no unvouched connection (credential access, privilege escalation, memory
 exploit, both C2 scenarios), which stay as in the baseline.
+
+## 10. Held-out result (collected 2026-11-24 on the clock of clone `kbvm-pilot`, scored 2026-11-30; HELD-OUT SET NOW SPENT for this implementation)
+
+Pre-registration: `detection-evaluation-protocol.md` section 9 (commit `11ad626`, before any held-out data existed). Implementation
+`9d0a1d9`, `kbd` binary sha256 prefix `28183b0ad1dd7f70` (identical to the tuning run), observe-only, `include_loopback`,
+`file_min` 60. 180 executions per configuration, 20 per scenario, seeds 9001 (config A: `127.0.0.3`/`.5` vouched, the lab's
+`KNOWN_HOSTS`) and 9002 (config B: nothing vouched); 463,520 and 406,291 events, 0 stream gaps, audit export ok, 0 errors,
+0 out-of-memory kills. Corpora and checksums: `~/kb-lidds-pilot-20261119/clone-corpora/batch8-heldout/`. Counted: executions
+with at least one `EXFIL_CHAIN_SUSPECTED` audit entry, `k of 20`, 95 % Wilson interval (0/20 = [0.00, 0.16], 20/20 = [0.84, 1.00]).
+
+| Scenario | Kind | A: lab hosts vouched | B: nothing vouched | Pre-registered expectation |
+| --- | --- | --- | --- | --- |
+| `exfil_slow_real` | attack | 20/20 | 20/20 | yes: **as expected** |
+| `exfil_via_known_host_real` | attack | **0/20 (missed)** | 20/20 | A: miss by construction; B: yes: **as expected** |
+| `c2_beacon_via_known_host_real` | attack | 0/20 | 0/20 | no: as expected |
+| `process_injection` | attack | 0/20 | 0/20 | no: as expected |
+| `credential_dump` | attack | 20/20 | 20/20 | no: **WRONG** (see below) |
+| `benign_backup_new_host` | benign | **20/20 (false alert)** | 20/20 | yes (by design): as expected |
+| `benign_credential_report` | benign | 0/20 | **20/20 (false alert)** | not predicted |
+| `benign_heartbeat_new_host`, `benign_telemetry_new_host` | benign | 0/20 each | 0/20 each | no: as expected |
+
+Totals: config A attacks 40/100 [0.31, 0.50], benign **20/80 [0.17, 0.35]**; config B attacks 60/100 [0.50, 0.69], benign
+**40/80 [0.39, 0.61]**.
+
+**One pre-registered prediction was wrong.** `credential_dump` (reads the credential store, writes it to a file, then
+connects to port 4444) alerted 20/20 in both configurations; I predicted no alert because I assumed it made no unvouched
+connection. It does connect, to a lab host that is not vouched, so the alert is a correct detection, not a false one. As in
+the tuning set (staging, evasion), my reading of what each lab attack does on the network was incomplete.
+
+**Reading.** (1) The destination gate behaves as designed on the pairs built to test it: an exfiltration to a vouched host
+is missed, and a legitimate backup to a host the operator has not vouched for is alerted. (2) The false-alert side is
+large: with the lab's own vouched hosts, 20/80 benign runs alert (every `benign_backup_new_host` run); with nothing vouched,
+40/80 (a benign credential report and a backup to a new host). The alert is only as good as the operator's
+`known_destinations`; it is a triage alert, not a verdict, and is correctly shipped disabled with enforcement opt-in.
+(3) Attacks that make no unvouched connection (`process_injection`, beaconing to a vouched host) are untouched by this
+feature, as expected. Not claimed: any production false-alert rate (lab workloads, a pilot sample), or that destination
+gating helps against an attacker who uses a vouched host. No tuning was done after this run; the held-out set is spent, and any
+change to the implementation needs a newly registered set.

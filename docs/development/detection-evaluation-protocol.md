@@ -207,3 +207,7 @@ unvouched connection and should not alert. `exfil_slow_real` (secrets, slow uplo
 Under B every one of these destinations is unvouched. Not claimed whatever the outcome: a production false-alert rate, or
 generalisation beyond these scenario families. After this run the held-out set is spent for this implementation; any
 later change is evaluated on a newly registered set.
+
+**Result (scored 2026-11-30):** see `exfil-chain-detection-design.md` section 10. Summary: 8 of the 9 predictions above held;
+`credential_dump` alerted 20/20 although predicted not to (it connects to an unvouched host, so the alert is correct). Config A:
+attacks 40/100, benign 20/80; config B: attacks 60/100, benign 40/80. The held-out set is spent for this implementation.
