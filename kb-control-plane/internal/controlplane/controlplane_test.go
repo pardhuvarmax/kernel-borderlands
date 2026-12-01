@@ -694,9 +694,9 @@ func TestOnProcessState_DestClassFromPriorNetFlow(t *testing.T) {
 		daddr uint32 // network byte order, matches NetFlowMsg.Daddr
 		class string
 	}{
-		{"loopback", 0x0100007F, "1"},  // 127.0.0.1
-		{"private", 0x0101A8C0, "2"},   // 192.168.1.1
-		{"public", 0x08080808, "5"},    // 8.8.8.8
+		{"loopback", 0x0100007F, "1"}, // 127.0.0.1
+		{"private", 0x0101A8C0, "2"},  // 192.168.1.1
+		{"public", 0x08080808, "5"},   // 8.8.8.8
 	}
 	for pid, c := range cases {
 		pid := uint32(pid + 100)
@@ -736,8 +736,8 @@ func TestOnProcessState_DestKnownFromPolicy(t *testing.T) {
 		daddr uint32 // NetFlowMsg.Daddr, see classifyDestination
 		known string
 	}{
-		{"host entry", 0x0302010A, "1"},         // 10.1.2.3
-		{"inside cidr", 0x0732A8C0, "1"},        // 192.168.50.7
+		{"host entry", 0x0302010A, "1"},             // 10.1.2.3
+		{"inside cidr", 0x0732A8C0, "1"},            // 192.168.50.7
 		{"same class, not listed", 0x0402010A, "0"}, // 10.1.2.4
 		{"public", 0x08080808, "0"},
 	}

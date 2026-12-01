@@ -34,8 +34,8 @@ const (
 	// MinIntervalSamples is minIntervalSamples exported: with fewer deltas than this the timing entropy is the
 	// "unprofiled" sentinel 3.0 and carries no information.
 	MinIntervalSamples = minIntervalSamples
-	minBucketSamples         = 5    // don't judge CUSUM off a near-empty baseline
-	maxIntervalWindow        = 100  // matches the doc's Go example's sliding window cap
+	minBucketSamples   = 5   // don't judge CUSUM off a near-empty baseline
+	maxIntervalWindow  = 100 // matches the doc's Go example's sliding window cap
 )
 
 // NetFlowWindow is the per-(pid,daddr,dport) sliding-window state — a

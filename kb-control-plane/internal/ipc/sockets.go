@@ -1,7 +1,7 @@
 // internal/ipc/sockets.go — canonical registry of every UDS path in kb.
 // Do not hardcode these paths elsewhere; import from here.
 package ipc
-	
+
 const (
 	// SocketIPC — bound by kbd (Go). Binary telemetry pipe carrying raw
 	// framed eBPF events from kbd_sensor (C) to the Go control plane.

@@ -1,9 +1,9 @@
 package ipc
 
 import (
-	"net"
 	"encoding/binary"
 	"math"
+	"net"
 	"testing"
 )
 
@@ -33,7 +33,7 @@ func buildProcessStateFrame(pid, ppid, uid uint32, comm string, startNs, lastNs 
 	dims [DimCount]float64, composite, ema, entropy float64, zone KBZone, eventCount uint32) []byte {
 
 	var b []byte
-	b = append(b, 0x42, 0x4B)             // magic, LE: 0x4B42
+	b = append(b, 0x42, 0x4B) // magic, LE: 0x4B42
 	b = append(b, WireVersion, WireMsgProcessState)
 	b = append(b, u32(pid)...)
 	b = append(b, u32(ppid)...)
@@ -211,6 +211,7 @@ func TestParseProcessExitRejectsShortBuffer(t *testing.T) {
 		t.Error("expected error for truncated ProcessExit frame, got nil")
 	}
 }
+
 // A sensor that disconnects between frames is a normal event, not an error;
 // one that vanishes mid-frame is a real fault and must still be reported.
 func TestReadLoop_CleanCloseIsNotAnError_TruncatedFrameIs(t *testing.T) {

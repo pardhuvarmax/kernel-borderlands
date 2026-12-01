@@ -62,15 +62,16 @@ CREATE INDEX IF NOT EXISTS idx_audit_ts  ON audit_log(ts_ns);
 `
 
 // Store implements ADR-1's two-tier architecture:
-//   L1 — sync.Map, authoritative for live enforcement (~30-50ns access)
-//   L2 — SQLite (WAL), durable persistence/audit/history, async cold path
+//
+//	L1 — sync.Map, authoritative for live enforcement (~30-50ns access)
+//	L2 — SQLite (WAL), durable persistence/audit/history, async cold path
 //
 // No enforcement decision may synchronously depend on disk I/O — every
 // method below that's on the ingestion hot path writes L1 first and
 // enqueues the durable write; reads that back enforcement (VerifyStartTime,
 // GetProcessState, ListZone) are served from L1 only.
 type Store struct {
-	db     *sql.DB
+	db *sql.DB
 
 	l1     sync.Map // pid uint32 -> *CachedState
 	l2Pipe chan any // async write-behind queue to SQLite
