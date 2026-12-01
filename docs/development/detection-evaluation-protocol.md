@@ -251,3 +251,34 @@ noise, which is also a regression check on the feature.
 
 The run is done once on this configuration. An infrastructure failure (VM hang, out of disk) is re-run unchanged and logged;
 nothing is retuned after seeing results.
+
+**Result (collected 2026-12-01/02, scored once):** corpus `batch9-external` (110 executions: 40 valid exploit runs, 55 normal runs,
+15 exploit runs not scored; seed 31, one pass, 6 groups, no out-of-memory kills, no stream gaps in the smoke run), kept off-repo
+with sha256 files; scorer `scripts/attack-lab/lidds_score.py`, reference `batch4` scored the same way. Run at frozen hashes:
+`kbd` `e959c42e2384adb3`, sensor `1f3654f38ec1519e`, policy `2a58cd9e0900a9ac`. All figures `k of n` with 95 % Wilson interval.
+- **Prediction 1 held:** `EXFIL_CHAIN_SUSPECTED` on normal runs 0/55 [0-7 %].
+- **Prediction 2 held:** `EXFIL_CHAIN_SUSPECTED` on valid exploit runs 0/40 [0-9 %]; no other alert type wrote an audit row either (0/95).
+  The new alert contributes nothing on this dataset, as expected: its payloads are code execution and file disclosure, not
+  read-secret-then-connect-out.
+- **Prediction 3 held:** zones and would-contain per scenario match batch 4 exactly (same k of n in every shared scenario),
+  so the feature changes no zone, and the JIT false containment reappears in normal runs (Rails, Ruby, Tomcat, ZipSlip: 5/5
+  normal runs reach BORDERLANDS through `anon_exec_mapping_suspicious` then `rwx_memory_abuse`).
+- **Zones do not separate attack from normal on this dataset:** BORDERLANDS on 25/40 exploit runs [47-76 %] and on 30/55 normal
+  runs [42-67 %]. In `CVE-2018-3760`, `CVE-2019-5418`, `CVE-2020-9484` and `ZipSlip` the exploit and the normal run trip the
+  identical rule chain (`rule_trace.py`), so the signal is the workload's JIT behaviour, not the attack. `CVE-2017-12635_6`
+  (CouchDB) is the one scenario where they differ: the exploit reaches BORDERLANDS 5/5 (shell spawn, outbound connect, C2-port
+  connect, RWX) and normal runs 0/5, with normal runs reaching SUSPICIOUS only. Not detected at all: `CVE-2012-2122` (MySQL
+  auth bypass), `CVE-2017-7529` (nginx memory leak) and `EPS_CWE-434` (file upload), 0/5 each: the exploit makes no exec,
+  memory or credential-file event the rules see. These are n = 5 per cell; read intervals, not point rates.
+- **Not scored (listed, as registered):** `CWE-89-SQL-injection` x5 (the attacker script raised in every run), `PHP_CWE-434` x5
+  and `Juice-Shop` x5 (exploit did not complete; Juice timed out with the attacker container already gone). They are scenario
+  failures recorded by the runner's own `attack_ok` criteria, the same ones the pilot documented, not infrastructure faults, so
+  no rerun. Their normal runs are scored.
+- **Caveats carried:** LID-DS run as shipped (`tty=True`, so the shell-spawn rule is silent for operator-style shells);
+  this is zone state of the sensor's rules, not the composite score; batch 4 was looked at before this run (section 10 preamble),
+  so this is a fresh measurement but not blind to the dataset; no detection rate for real-world attacks is claimed. The
+  "BORDERLANDS entries per normal hour" column varies about 2x between identical configurations (e.g. `CVE-2020-9484` 884 vs
+  1884) because it counts thread-level entries over runs of about 7 minutes; do not quote it as a rate.
+- **Consequence for the work plan:** the lever that matters on real workloads is not another exfiltration alert. It is making
+  `anon_exec_mapping_suspicious` / `rwx_memory_abuse` workload-aware (JIT runtimes) so the signal that remains separates attack
+  from normal. Any such change is evaluated on a newly registered set. The external set is spent for this configuration.
