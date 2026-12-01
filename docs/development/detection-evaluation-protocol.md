@@ -211,3 +211,43 @@ later change is evaluated on a newly registered set.
 **Result (scored 2026-11-30):** see `exfil-chain-detection-design.md` section 10. Summary: 8 of the 9 predictions above held;
 `credential_dump` alerted 20/20 although predicted not to (it connects to an unvouched host, so the alert is correct). Config A:
 attacks 40/100, benign 20/80; config B: attacks 60/100, benign 40/80. The held-out set is spent for this implementation.
+
+## 10. External run (LID-DS real exploits): pre-registered 2026-12-01 (before any external data was collected)
+
+Protocol section 7 step 5: the LID-DS set, run once on the final configuration, reported separately from the lab's
+tuning and held-out sets. **Status of "external":** nothing in `kbd`, the policy defaults or the sensor was tuned on
+LID-DS data. LID-DS was, however, looked at: batch 4 (`default6`, `mysql`) was analysed and explained the shell-spawn
+finding (`tty=True`). That run is kept as the **reference** below, and this run uses new executions (seed 31, batch 4 used
+seed 11), so these numbers are a fresh measurement but not blind to the dataset's existence. Say so wherever they are cited.
+
+**Configuration (frozen):** `kbd` built static from commit `4330cb9` (code identical to `9d0a1d9` apart from gofmt),
+`KB_OBSERVE_ONLY=1`; policy = the kbvm policy that batch 4 ran under, plus `exfil_chain: {enabled: true}` (`file_min` 60,
+`include_loopback` false, `known_destinations` empty, no `auto_namespace_on_exfil_chain`); sensor binary unchanged
+(`1f3654f38ec1519e`) with `KB_SENSOR_EXIT_STATE=all` and `KB_BYTES_SENT=1`. New linked clone `kbvm-ext` of snapshot
+`pre-lidds-pilot`, host-only, no default route. LID-DS is run **as shipped** (containers with `tty=True`), so the sensor's
+shell-spawn rule is silent for the whole dataset (`attack-lab-lidds-setup.md`); this is the honest as-shipped condition and
+it is carried as a caveat on every number. No no-tty variant is part of this registration.
+
+**Runs:** the same eleven scenarios and groups as batch 4 (`default6`, `mysql` with `n 0`, `couchdb` with `1`, `dvwa`
+normal and exploit-120 s, `juice` with `SQLInjectionCred`); 5 repeats of normal and exploit each, seed 31, `--gap 15`,
+timeout 420 s. `CVE-2020-13942` and `CVE-2020-23839` stay out (their exploit does not complete yet). Only executions
+with `attack_ok` true count as exploit runs; failed exploits are listed, not scored.
+
+**Measured, per scenario and mode:** `k of n` with 95 % Wilson intervals for (a) at least one `EXFIL_CHAIN_SUSPECTED`
+audit entry, (b) at least one alert of any type, (c) maximum zone reached, (d) containment applied (observe-only: would-have),
+and for normal runs the alerts per run-hour. Per-rule transitions come from `rule_trace.py` on the sensor journal.
+Comparison to batch 4 is descriptive: the new alert changes no zone, so (c) and (d) should match batch 4 within sampling
+noise, which is also a regression check on the feature.
+
+**Expected before running (so a surprise is visible):**
+1. Normal runs: no `EXFIL_CHAIN_SUSPECTED` in any scenario (0 of 5 each): ordinary LID-DS web traffic does not read
+   secret files at tree score 60 or more.
+2. Exploit runs: at most 2 of 5 per scenario raise `EXFIL_CHAIN_SUSPECTED`; most scenarios 0 of 5. LID-DS payloads are
+   mostly remote code execution or file disclosure, not read-secret-then-connect-out chains.
+3. Zone and containment outcomes per scenario match batch 4 (same sensor, same rules); the RWX/anon-exec JIT false
+   containment seen on JVM, Apache, Node and Ruby workloads reappears in the normal runs.
+4. Not claimed whatever the outcome: a detection rate for real-world attacks, or any statement about scenarios outside
+   these eleven. A zero on the new alert is the expected, not a failure.
+
+The run is done once on this configuration. An infrastructure failure (VM hang, out of disk) is re-run unchanged and logged;
+nothing is retuned after seeing results.
