@@ -9,10 +9,10 @@
   condition: (evt.type in (open, openat, openat2) and evt.is_open_read=true and fd.typechar='f' and fd.num>=0)
 
 - macro: kblab_execve
-  condition: (evt.type in (execve, execveat) and evt.dir=<)
+  condition: (evt.type in (execve, execveat))
 
 - macro: kblab_connect
-  condition: (evt.type=connect and evt.dir=< and fd.type in (ipv4, ipv6))
+  condition: (evt.type=connect and fd.type in (ipv4, ipv6))
 
 - list: kblab_c2_ports
   items: [4444, 8443, 1337, 31337]
@@ -40,21 +40,23 @@
 
 - rule: KBLAB ptrace attach
   desc: ptrace(PTRACE_ATTACH) or PTRACE_SEIZE.
-  condition: evt.type=ptrace and evt.dir=> and evt.arg.request in (PTRACE_ATTACH, PTRACE_SEIZE)   # VERIFY symbolic values
+  condition: evt.type=ptrace and evt.arg.request in (PTRACE_ATTACH, PTRACE_SEIZE)   # VERIFY symbolic values
   output: "kblab ptrace attach (user=%user.name proc=%proc.name pid=%proc.pid request=%evt.arg.request)"
   priority: WARNING
   tags: [kb_lab, "prim:ptrace_attach"]
 
 - rule: KBLAB Cross-process memory write
   desc: process_vm_writev into another process.
-  condition: evt.type=process_vm_writev and evt.dir=>   # VERIFY the event exists in the installed Falco version
+  condition: evt.type=process_vm_writev   # VERIFY the event exists in the installed Falco version
   output: "kblab cross-process memory write (user=%user.name proc=%proc.name pid=%proc.pid)"
   priority: CRITICAL
   tags: [kb_lab, "prim:process_vm_writev"]
 
 - rule: KBLAB Executable memory mapping
-  desc: mprotect or mmap granting PROT_EXEC. JIT runtimes do this legitimately; the benign JIT scenario measures that.
-  condition: evt.type in (mmap, mmap2, mprotect) and evt.dir=< and evt.arg.prot contains PROT_EXEC   # VERIFY field name
+  desc: Anonymous executable mmap, or mprotect granting PROT_EXEC. Falco cannot see the previous protection, so an RW to R-X flip is only recognisable by the mprotect. File-backed library mappings are excluded (the unnarrowed form fired 133 times in one smoke run). JIT runtimes do this legitimately; the benign JIT scenario measures that.
+  condition: >
+    ((evt.type in (mmap, mmap2) and evt.arg.prot contains PROT_EXEC and evt.arg.flags contains MAP_ANONYMOUS)
+    or (evt.type=mprotect and evt.arg.prot contains PROT_EXEC))
   output: "kblab executable memory (user=%user.name proc=%proc.name pid=%proc.pid prot=%evt.arg.prot)"
   priority: NOTICE
   tags: [kb_lab, "prim:rwx_mmap"]

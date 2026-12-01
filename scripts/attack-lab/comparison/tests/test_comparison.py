@@ -99,3 +99,10 @@ def test_alert_without_pid_falls_back_to_the_window():
     s = 100 * 10**9
     a = {"tool": "x", "t_ns": s + 2 * 10**9, "pid": None, "name": "r", "prims": []}
     assert compare.attribute(a, _execs())["execution_id"] == "a1"
+
+
+def test_falco_metrics_snapshot_is_not_an_alert():
+    # no pid, so window attribution would otherwise count it as an alert in whatever execution is running
+    line = json.dumps({"rule": "Falco internal: metrics snapshot", "time": "2026-11-23T22:05:30.000000000Z",
+                       "output_fields": {"evt.time": 1}, "tags": []})
+    assert compare.normalize_falco(line) is None

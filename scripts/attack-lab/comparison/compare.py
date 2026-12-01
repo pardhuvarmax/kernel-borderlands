@@ -148,6 +148,8 @@ def normalize_falco(line):
     e = json.loads(line) if isinstance(line, str) else line
     if "rule" not in e or "time" not in e:
         return None
+    if e["rule"] == "Falco internal: metrics snapshot":
+        return None     # periodic stats, no pid: window attribution would count it as an alert in every execution
     f = e.get("output_fields") or {}
     pid = f.get("proc.pid")
     return {"tool": "falco", "t_ns": parse_time_ns(e["time"]), "pid": int(pid) if pid is not None else None,
