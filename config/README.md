@@ -5,6 +5,7 @@ Global configuration for KB system.
 ## Files
 - `kb.yaml`        — Main system configuration (**not consumed by any binary today**; design intent only)
 - `policy.yaml`    — Behavioral enforcement policies
+- `jitpolicy.example.yaml` — template for `jitpolicy.yaml` (read by `kbd --jitpolicy`): executables declared as JIT runtimes, whose anonymous-exec/RWX mappings no longer escalate a process on their own (`docs/development/jit-scoping-design.md`). Only the example is shipped; with no `jitpolicy.yaml` the feature is off and nothing is sent to the sensor
 - `allowlist.yaml` — comm names exempt from AUTOMATIC containment (read by `kbd --allowlist`; honoured only for executables under trusted system directories; zone changes are still recorded and tagged `allowlisted=<reason>`; see its header)
 - `agents.yaml`    — AADS agent swarm configuration
 - `dashboard.yaml` — Dashboard server configuration

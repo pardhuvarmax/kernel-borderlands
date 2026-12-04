@@ -1,6 +1,6 @@
 # Identity-scoped handling of JIT runtimes in the behaviour engine: design proposal
 
-**Status:** PROPOSAL, written 2026-12-04; **D1 and D2 decided 2026-12-04 (section 8)**, implementation may start. Section 4 step 1
+**Status:** IMPLEMENTED, NOT YET EVALUATED (section 10). Written 2026-12-04; **D1 and D2 decided 2026-12-04 (section 8)**. Section 4 step 1
 is amended by D2: the list lives in its own file `jitpolicy.yaml`, not in `policy.yaml`.
 **Author:** Pardhu (with Claude). **Consulted:** `docs/development/core-control/behavior-engine.md` (updated today to match the
 shipped rules), `docs/development/core-control/wire-protocol.md`, `docs/features/CWP.md` (section 5 identity, section 11
@@ -136,3 +136,26 @@ original options and reasoning follow.
    `kb-core/tests/test_behavior.c` (undeclared unchanged; declared ignores the mask; chains unaffected).
 4. kbd: policy parse, sender, shipped-config pin (empty list), tests. 5. Docs: `wire-protocol.md`, `behavior-engine.md`,
    `kbd-contracts.md`, `config/policy.yaml`. 6. Freeze, then run section 7 once.
+
+## 10. As implemented (2026-12-04), and where it differs from the proposal
+
+Commits: sensor core `6400f08`, registry and reader `42c3572`, kbd `35e20ad`. Unit tests: `kb-core/tests/test_behavior.c`
+(5 new), `kb-core/tests/test_jit_registry.c` (6, run under ASan and UBSan), `kb-control-plane` policy, ipc and controlplane
+tests (frame bytes, send order, nothing sent when unconfigured, empty frame, bounds, shipped-config pin). No end-to-end run on
+a lab clone has been done yet; section 7 is still to be frozen and run.
+
+Differences, each deliberate:
+- **Identity is path only.** The optional `sha256` of section 4 is **not implemented**. `jitpolicy.yaml` refuses a `sha256`
+  field instead of ignoring it, so nobody believes they have hash-verified identity. Binary replacement therefore remains
+  possible for a declared path (section 6), and the sensor matches the exec event's path as given, without canonicalising it.
+- **Separate file `jitpolicy.yaml`** (decision D2), read by `kbd --jitpolicy` (default `config/jitpolicy.yaml`, which is not
+  shipped; `config/jitpolicy.example.yaml` is). A test fails if a live `config/jitpolicy.yaml` is added.
+- **No audit entry.** Section 4 step 5 proposed one; the sensor cannot write kbd's audit log and the contract was kept
+  additive (no new sensor-to-kbd message), so scoping is visible only in the sensor journal: `[JIT] PID=.. scoped: exe=..`,
+  `[JIT] near miss: ..`, and the registry load line. `rule_trace.py` shows the effect.
+- **Compatibility rules (found from the code, now in `wire-protocol.md`):** kbd sends the frame last and only when the file
+  exists; the sensor reader runs before the containment handler, which would otherwise partly drain an unknown larger frame.
+  An empty list pushes an empty frame (switches scoping off in a running sensor); deleting the file sends nothing.
+- **Limits:** only processes exec'd after the registry is loaded are marked (a JVM already running when the sensor starts is
+  not); not inherited by children; at most 64 paths of at most 63 bytes. Q1 (does the sensor see the container-view path the
+  operator would list) is still open and is the first thing the lab run must answer, using the `[JIT] near miss` line.

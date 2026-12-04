@@ -20,6 +20,7 @@ Payload types:
   msg_type=9 → net flow sample (sensor → kbd, exfiltration detection)
   msg_type=10 → kb_wire_containment_ack      (sensor → kbd, reply to every msg_type=5)
   msg_type=11 → kb_wire_process_counters     (sensor → kbd, per-process counters; additive)
+  msg_type=12 → JIT runtimes registry        (kbd → sensor, additive; only sent when jitpolicy.yaml exists)
 
 Every payload starts with kb_wire_header:
   uint16 magic   = 0x4B42 ("KB")
@@ -126,6 +127,26 @@ char   path[64] * count    64 * count   // NUL-padded, zero-filled past the term
 Merged additively into the live `kb_sensitive_paths` BPF map on top of the
 compiled-in floor — the floor can never be narrowed via this push. Sent once,
 at sensor connect time; not a live-reload channel.
+
+## msg_type = 12 — JIT runtimes registry (kbd → sensor)
+Operator-declared JIT runtimes (`jitpolicy.yaml`, `docs/development/jit-scoping-design.md`). Same frame shape as msg_type 6:
+```
+kb_wire_header hdr        4
+uint32 count                4
+char   path[64] * count    64 * count   // NUL-padded absolute paths, at most 64 entries
+```
+Semantics that differ from msg_type 6: the frame **replaces** the sensor's registry (an empty frame, `count = 0`, switches
+scoping off), a frame over the bound is **rejected whole** (never truncated), and non-absolute entries are skipped with a log
+line. Matching in the sensor is an exact string compare against the exec event's path.
+**Ordering and compatibility (read before changing the sender):**
+* kbd sends it **last** at connect, after the rules (msg 3) and sensitive-paths (msg 6) frames: the sensor's blind
+  connect-time readers consume exactly those two frames and drop any other type that arrives in their place.
+* The sensor reads it with a non-blocking peek-and-leave poll (`read_jit_runtimes_from_bridge`) that **must run before**
+  `handle_incoming_containment_cmd()`, which drains up to 256 bytes of any frame it does not recognise; a frame it did not
+  recognise and that is larger would leave a tail that is misread as the next length prefix.
+* kbd sends nothing unless the operator created `jitpolicy.yaml`, so a sensor build without the reader never receives this
+  frame in a default deployment. Enabling `jitpolicy.yaml` requires a sensor build that has the reader.
+* Not a live-reload channel: pushed at connect, like msg_type 6.
 
 ## msg_type = 7 — CPM protected-exec registry (kbd → sensor)
 Same frame shape as msg_type 6 (`kb_wire_header` + `uint32 count` + `count *`

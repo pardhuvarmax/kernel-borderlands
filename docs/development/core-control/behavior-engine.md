@@ -61,6 +61,18 @@ BORDERLANDS, so the zone does not separate attack from normal there, and any lat
 already saturated (`docs/development/detection-evaluation-protocol.md` section 10). The planned mitigation is identity-scoped,
 operator-declared handling of known JIT runtimes, not a change to these rules.
 
+### JIT scoping (opt-in, default off)
+
+An operator can declare JIT runtimes in `jitpolicy.yaml` (`docs/development/jit-scoping-design.md`). The sensor marks a
+process at exec when its executable path equals a declared path (`jit_scoped` in the evidence record, re-evaluated on every
+exec, not inherited by children). For a marked process, a rule is evaluated on `flags & ~(ANON_EXEC | RWX_MAPPING | WX_TRANSITION)`
+when it has **no sequence constraint and its required flags lie entirely within that mask** (this includes "none"). In the
+shipped table that is `first_anomaly_observed`, `multi_anomaly_suspicious` (its count), `anon_exec_mapping_suspicious` and
+`rwx_memory_abuse`; the test is by rule shape, not name, so rules loaded from `rules.yaml` are treated the same way. Every
+other rule, notably `known_ioc_sequence`, the ptrace and `/proc` injection chains, `proc_mem_write_borderlands`,
+`c2_port_connection`, `reverse_shell_compromised` and `shell_spawn_suspicious`, sees all flags. The raw flags stay recorded
+and exported. A process that is not declared behaves exactly as above.
+
 ---
 
 ## 3. Backward Compatibility & IPC Bridge Integration

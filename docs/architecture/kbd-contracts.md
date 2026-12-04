@@ -73,6 +73,14 @@ already crossed the wire. A prospective `bytes_sent` feature is different: it ne
 instrumentation and a real wire-contract change (new `msg_type`, `KB_WIRE_VERSION` bump), not yet
 built — see the learned-policy doc's §3b for the scoped plan.
 
+## JIT runtimes registry (additive, 2026-12-04)
+
+`msg_type = 12` (kbd → sensor) carries the operator's JIT-runtime list from `jitpolicy.yaml`; see
+`docs/development/core-control/wire-protocol.md` and `docs/development/jit-scoping-design.md`. It is additive: no existing
+struct or `msg_type` changed, `ProcessState` and `ZoneTransition` keep their sizes, and nothing is sent unless the operator
+creates the file. It adds no field to any sensor-to-kbd message, so the reason for a transition is still only in the sensor
+journal.
+
 ## Known related staleness (not fixed here, flagging while in this area)
 
 `docs/development/control-aads/kb-events-swarm-ingestion-gap.md` documents
