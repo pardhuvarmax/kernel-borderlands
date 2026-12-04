@@ -338,3 +338,34 @@ event seen>` for one of them voids that cell's scoping claim and is reported.
 no false containment), anything about runtimes or workloads outside these scenarios, hash-verified identity (path-only here), or
 that exploit-side losses are acceptable in production (that is the operator's call). The set is spent for this configuration after
 one run; infrastructure failures (hang, full disk) are rerun unchanged and logged, never retuned.
+
+**Result (run 2026-12-04, scored once; corpus `batch10-jit`, 240 executions, sha256-verified, off-repo; scorers `lidds_score.py` and
+`jit_eval_report.py`).** Frozen hashes as registered, no aborts, skips or out-of-memory kills, the registry checked at every ON/OFF
+switch. Primary arm (no-tty, seed 4101), `k of n` [95 % Wilson]:
+- **BORDERLANDS on normal runs: ON 0/40 [0-9 %], OFF 20/40 [35-65 %].** JIT group alone ON 0/20, OFF 20/20 (Rails x2, Tomcat, ZipSlip 5/5 each).
+- **BORDERLANDS on valid exploit runs: ON 10/39 [15-41 %], OFF 25/40 [47-76 %].** ON: Tomcat 5/5 and CouchDB 5/5, nothing else. The 15 that
+  OFF had and ON lost are Rails (`CVE-2018-3760`, `CVE-2019-5418`) and ZipSlip, 5/5 each in OFF where their normal runs were 5/5 too:
+  that signal was the workload, not the attack. ON, both Rails exploits show no transition at all (0 at >= SUSPICIOUS), `CVE-2019-5418`
+  has n = 4 (one exploit run not valid), and the ZipSlip exploit sits at SUSPICIOUS exactly like its normal run.
+- **Expectations:** (1) met (JIT normal 0/20 against the bound of 4/20); (2) met (Tomcat exploit ON 5/5, 4 of them attributed to
+  `c2_port_connection` after `shell_spawn_suspicious`, the fifth unattributed because the journal under-counts; normal 0/5; in OFF the exploit
+  also reached BORDERLANDS but so did normal, 5/5, so nothing separated); (3) met, as a loss; (4) met (controls identical k of n in ON and OFF,
+  no control process scoped); (6) met (as-shipped tty arm: ON normal 0/20 and ON exploits 0/20 at BORDERLANDS, Tomcat exploit and normal both 5/5 at
+  SUSPICIOUS, so the shipped dataset cannot show a gain, as predicted).
+- **Expectation 5 NOT MET.** `memory_exploit`: would-contain 10/10 in ON and OFF. `process_injection`: ON 0/10 would-contain and 3/10 BORDERLANDS in
+  the kbd audit, OFF 10/10 and 10/10. What was established: the sensor emitted identical transitions in both (all 20 runs `proc_mem_write_borderlands`
+  to BORDERLANDS, from the sensor journal), so the loss is in kbd's audit records (7 of the 10 ON runs have no audit entries at all, the other 3 only a
+  first-sight deferral); python is not declared, so scoping does not apply to it. An unregistered diagnostic (alternating ON, OFF, ON, OFF with fresh
+  seeds 4201 to 4204, 10 runs each) gave 10/10 would-contain every time, so it did not reproduce and is not configuration-dependent. A run-by-run
+  cross-check of sensor journal against kbd audit over all 199 primary and regression runs found disagreements only in these 7 ON runs plus
+  journald-suppression under-counts of the journal; no LID-DS run lost audit entries, so the LID-DS figures above stand. The cause of the intermittent
+  kbd audit loss is **unknown** and is an open follow-up (it concerns short-lived processes after a long run), not attributed to scoping and not explained away.
+- **Scoped coverage:** 126 of 163 JIT-runtime processes (java, ruby, nodejs in the JIT scenarios, ON) have an explicit `[JIT] scoped` line. The other 37 cannot
+  be verified: journald suppressed sensor log lines (239 suppression notices in that window). None of the 37 made any state transition, so there is no
+  evidence of a scoping gap, but full coverage is not proven.
+- **Side effect of the no-tty arm, not pre-registered:** with no-tty containers every scenario's normal run reaches SUSPICIOUS (ON 30/40, OFF 40/40) because
+  `shell_spawn_suspicious` now fires on ordinary shells, so SUSPICIOUS carries no information there and BORDERLANDS is the level that separates. The as-shipped tty
+  dataset was hiding this as well as the benefit.
+- **Not claimed:** a detection-rate gain (exploit BORDERLANDS fell from 25/40 to 10/39, by removing the 15 that were workload artefacts); behaviour on workloads
+  outside these scenarios (this tested fresh executions of the scenarios the list was derived from); hash-verified identity (path only). The set is spent for this
+  configuration.

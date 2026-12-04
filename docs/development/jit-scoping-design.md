@@ -162,3 +162,14 @@ Differences, each deliberate:
 - **Limits:** only processes exec'd after the registry is loaded are marked (a JVM already running when the sensor starts is
   not); not inherited by children; at most 64 paths of at most 63 bytes. Q1 (does the sensor see the container-view path the
   operator would list) is still open and is the first thing the lab run must answer, using the `[JIT] near miss` line.
+
+## 11. Evaluation result (2026-12-04)
+
+Pre-registered in `detection-evaluation-protocol.md` section 11 and run once; full result and caveats there. In short, on the primary no-tty arm:
+false BORDERLANDS on normal runs fell from 20/40 to 0/40 (JIT workloads 20/20 to 0/20); the Tomcat exploit reached BORDERLANDS 5/5 through
+`c2_port_connection` after a shell spawn while its normal run did not (0/5), which is the separation the design predicted; exploits that previously reached
+BORDERLANDS only through the workload's own JIT behaviour (Rails x2, ZipSlip, 15 of 25) no longer do, and both Rails exploits became invisible to the zone, the
+stated cost. Controls were unchanged. One pre-registered expectation was **not met** (the lab `process_injection` ON/OFF would-contain counts differed because kbd's
+audit lost entries in 7 ON runs; the sensor behaved identically and a diagnostic did not reproduce it; cause unknown, open). Scoped coverage is 126 of 163 JIT
+processes confirmed, 37 unverifiable because journald suppressed lines. A pre-existing finding this exposed: `shell_spawn_suspicious` makes every no-tty scenario's
+normal run reach SUSPICIOUS, so the shipped tty dataset hides a SUSPICIOUS-level false-positive source as well as the benefit.
