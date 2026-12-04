@@ -141,9 +141,15 @@ line. Matching in the sensor is an exact string compare against the exec event's
 **Ordering and compatibility (read before changing the sender):**
 * kbd sends it **last** at connect, after the rules (msg 3) and sensitive-paths (msg 6) frames: the sensor's blind
   connect-time readers consume exactly those two frames and drop any other type that arrives in their place.
-* The sensor reads it with a non-blocking peek-and-leave poll (`read_jit_runtimes_from_bridge`) that **must run before**
-  `handle_incoming_containment_cmd()`, which drains up to 256 bytes of any frame it does not recognise; a frame it did not
-  recognise and that is larger would leave a tail that is misread as the next length prefix.
+* The sensor reads it with a non-blocking peek-and-leave poll (`read_jit_runtimes_from_bridge`) that runs before
+  `handle_incoming_containment_cmd()`.
+* **Unrecognised frames on the control socket** (fixed 2026-12-04): `handle_incoming_containment_cmd()` used to drop an unknown
+  frame with a fixed 256-byte `recv`, which left the tail of any longer frame (misread as the next length prefix) and swallowed
+  the frame behind any shorter one, possibly a real containment command. It now consumes exactly `4 + length` bytes
+  (`kb_frame_discard_head`, `kb-core/userspace/bridge/kb_frame_drain.c`), waits for a frame that has not fully arrived, and
+  closes the connection when the length prefix exceeds 64 KiB (the stream is desynchronised; the sensor reconnects). Sensor
+  builds from before this fix still have the old drain, which is the other reason kbd sends msg_type 12 only when the operator
+  created `jitpolicy.yaml`.
 * kbd sends nothing unless the operator created `jitpolicy.yaml`, so a sensor build without the reader never receives this
   frame in a default deployment. Enabling `jitpolicy.yaml` requires a sensor build that has the reader.
 * Not a live-reload channel: pushed at connect, like msg_type 6.

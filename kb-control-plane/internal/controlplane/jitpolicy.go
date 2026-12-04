@@ -24,7 +24,8 @@ func (cp *ControlPlane) SetJITPolicy(path string) error {
 	case len(jp.Runtimes) == 0:
 		log.Printf("[KB] JIT scoping: %s declares no runtimes; an empty registry is pushed (scoping off)", path)
 	default:
-		log.Printf("[KB] JIT scoping: %d declared runtime(s) from %s: anonymous-exec/RWX mappings of these executables no longer escalate on their own", len(jp.Runtimes), path)
+		log.Printf("[KB] JIT scoping: %d declared runtime(s) from %s: anonymous-exec/RWX mappings of these executables no longer escalate on their own. "+
+			"Requires a kbd_sensor build with the JIT registry reader and the exact-frame discard; an older sensor never reads msg_type 12 and its containment handler may mis-drain it", len(jp.Runtimes), path)
 	}
 	return nil
 }

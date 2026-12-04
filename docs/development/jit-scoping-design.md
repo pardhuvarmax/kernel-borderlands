@@ -154,7 +154,10 @@ Differences, each deliberate:
   additive (no new sensor-to-kbd message), so scoping is visible only in the sensor journal: `[JIT] PID=.. scoped: exe=..`,
   `[JIT] near miss: ..`, and the registry load line. `rule_trace.py` shows the effect.
 - **Compatibility rules (found from the code, now in `wire-protocol.md`):** kbd sends the frame last and only when the file
-  exists; the sensor reader runs before the containment handler, which would otherwise partly drain an unknown larger frame.
+  exists; the sensor reader runs before the containment handler. The root cause, the handler's fixed 256-byte drain of any
+  unrecognised frame (it left a tail of longer frames and swallowed the frame behind shorter ones), was then **fixed in the
+  sensor** (`kb_frame_discard_head`, 5 socketpair tests including a real command behind an unknown frame), so future additive
+  messages are safe on new sensors. Old sensors keep the old drain, which is why the send-only-when-configured rule stays.
   An empty list pushes an empty frame (switches scoping off in a running sensor); deleting the file sends nothing.
 - **Limits:** only processes exec'd after the registry is loaded are marked (a JVM already running when the sensor starts is
   not); not inherited by children; at most 64 paths of at most 63 bytes. Q1 (does the sensor see the container-view path the

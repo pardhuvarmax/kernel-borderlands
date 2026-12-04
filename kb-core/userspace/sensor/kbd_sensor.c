@@ -26,6 +26,7 @@
 #include "../../include/kb_rules.h"
 #include "../bridge/kb_bridge.h"
 #include "../../include/kb_jit_registry.h"
+#include "../bridge/kb_frame_drain.h"
 #include "kb_sha256.h"
 #include <fcntl.h>
 #include <dirent.h>
@@ -1633,8 +1634,14 @@ static void handle_incoming_containment_cmd(int fd, struct kbd_sensor_bpf *skel)
     if (n < 4) return;
 
     if (length != sizeof(struct kb_wire_containment_cmd)) {
-        char garbage[256];
-        recv(fd, garbage, sizeof(garbage), MSG_DONTWAIT);
+        // Not a containment command. Consume exactly this one frame: the previous fixed 256-byte drain left a
+        // tail of any longer frame (read next as a length prefix) and swallowed the frame behind any shorter one,
+        // possibly a real command. A length above the bound means we are no longer on a frame boundary.
+        if (kb_frame_discard_head(fd, KB_FRAME_DRAIN_MAX_LEN) < 0) {
+            fprintf(stderr, "[SENSOR] control socket framing corrupt (length prefix %u); closing it to resynchronise on reconnect\n", length);
+            close(fd);
+            control_fd = -1;
+        }
         return;
     }
 
