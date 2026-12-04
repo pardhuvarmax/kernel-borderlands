@@ -454,13 +454,24 @@ const kb_attack_rule_t *kb_rules_evaluate(const kb_evidence_t *ev,
         if (current_state >= rule->target_state)
             continue;
 
+        // JIT scoping: for a declared JIT runtime, a *generic escalator* (no sequence constraint, and its
+        // required flags lie entirely within the JIT mask, which includes "none") is evaluated without
+        // the routine JIT memory flags. Rules that corroborate a memory flag with another event
+        // (known_ioc_sequence, the ptrace and /proc injection chains, c2_port_connection, ...) require a
+        // non-JIT flag or a sequence and so keep seeing every flag. Name-independent on purpose, so rules
+        // loaded from rules.yaml are covered the same way.
+        uint64_t flags = ev->flags;
+        if (ev->jit_scoped && !(rule->sequence && rule->sequence_len > 0) &&
+            (rule->required_flags & ~KB_JIT_SCOPE_MASK) == 0)
+            flags &= ~KB_JIT_SCOPE_MASK;
+
         // 3. Required flags check
-        if (rule->required_flags && !kb_evidence_has_all(ev, rule->required_flags))
+        if (rule->required_flags && (flags & rule->required_flags) != rule->required_flags)
             continue;
 
         // 4. Optional flags check
         if (rule->optional_flags) {
-            uint64_t matched_opts = ev->flags & rule->optional_flags;
+            uint64_t matched_opts = flags & rule->optional_flags;
             if (popcount64(matched_opts) < rule->optional_min)
                 continue;
         }

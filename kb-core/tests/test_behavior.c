@@ -377,6 +377,110 @@ static void test_bytes_sent_helper_is_monotone_saturating_and_dirties_counters(v
     assert(ev->bytes_sent_kib == 0xFFFFFFFFu);
 }
 
+// ── JIT scoping (docs/development/jit-scoping-design.md) ───────────────────
+// A process the operator declared a JIT runtime (ev->jit_scoped) must not climb the state
+// machine on anonymous-exec / RWX memory evidence alone, while every other signal, and every
+// chain rule that corroborates a memory flag, behaves exactly as for any other process.
+
+static kb_behavior_state_t jit_state_of(uint32_t pid)
+{
+    kb_behavior_record_t *rec = kb_behavior_get(pid);
+    return rec ? rec->state : KB_STATE_SAFE;
+}
+
+static void jit_drive(kb_evidence_t *ev)
+{
+    for (int i = 0; i < 6; i++)          // the staged machine moves one level per evaluation
+        kb_behavior_evaluate(ev);
+}
+
+static void jit_memory_mappings(kb_evidence_t *ev, uint64_t ts)
+{
+    kb_evidence_set_flag(ev, KB_EV_ANON_EXEC, ts);
+    kb_evidence_push_seq(ev, KB_SEQ_ANON_EXEC);
+    kb_evidence_set_flag(ev, KB_EV_RWX_MAPPING, ts + 1000);
+    kb_evidence_push_seq(ev, KB_SEQ_RWX_MAP);
+}
+
+// Documents the shipped behaviour for an undeclared process: a plain anonymous-exec mapping makes it
+// SUSPICIOUS (anon_exec_mapping_suspicious) and the next RWX mapping makes it BORDERLANDS.
+static void test_jit_undeclared_process_memory_mappings_reach_borderlands(void)
+{
+    kb_evidence_init(); kb_behavior_init(); kb_scoring_init();
+    kb_evidence_t *ev = kb_evidence_get_or_create(5101, 1, 1000, "undeclared", 1000000000ULL);
+    jit_memory_mappings(ev, 1000000000ULL);
+    jit_drive(ev);
+    assert(jit_state_of(5101) == KB_STATE_BORDERLANDS);
+}
+
+static void test_jit_scoped_process_memory_mappings_alone_do_not_escalate(void)
+{
+    kb_evidence_init(); kb_behavior_init(); kb_scoring_init();
+    kb_evidence_t *ev = kb_evidence_get_or_create(5102, 1, 1000, "java", 1000000000ULL);
+    ev->jit_scoped = 1;
+    jit_memory_mappings(ev, 1000000000ULL);
+    jit_drive(ev);
+    assert(jit_state_of(5102) < KB_STATE_SUSPICIOUS);
+    assert(ev->flags & KB_EV_RWX_MAPPING);       // the evidence is still recorded, only its escalation is scoped
+    assert(ev->flags & KB_EV_ANON_EXEC);
+}
+
+static void test_jit_scoped_process_still_escalates_on_other_evidence(void)
+{
+    kb_evidence_init(); kb_behavior_init(); kb_scoring_init();
+    uint64_t ts = 1000000000ULL;
+    kb_evidence_t *ev = kb_evidence_get_or_create(5103, 1, 1000, "java", ts);
+    ev->jit_scoped = 1;
+    jit_memory_mappings(ev, ts);
+    ts += 1000000000ULL;
+    kb_evidence_set_flag(ev, KB_EV_SHADOW_ACCESS, ts);           // credential read: unaffected by scoping
+    kb_evidence_push_seq(ev, KB_SEQ_SHADOW_ACCESS);
+    jit_drive(ev);
+    assert(jit_state_of(5103) == KB_STATE_SUSPICIOUS);           // and the RWX mapping did NOT push it further
+    ts += 1000000000ULL;
+    kb_evidence_set_flag(ev, KB_EV_OUTBOUND_CONNECT | KB_EV_C2_CANDIDATE_PORT, ts);
+    kb_evidence_push_seq(ev, KB_SEQ_OUTBOUND_CONNECT);
+    kb_evidence_push_seq(ev, KB_SEQ_C2_PORT);
+    jit_drive(ev);
+    assert(jit_state_of(5103) >= KB_STATE_BORDERLANDS);          // a real signal still escalates, from SUSPICIOUS not from saturation
+}
+
+// Chain rules that corroborate a memory flag with another event read the raw flags.
+static void test_jit_scoped_process_chain_rules_see_raw_flags(void)
+{
+    kb_evidence_init(); kb_behavior_init(); kb_scoring_init();
+    uint64_t ts = 1000000000ULL;
+    kb_evidence_t *ev = kb_evidence_get_or_create(5104, 1, 1000, "java", ts);
+    ev->jit_scoped = 1;
+    kb_evidence_push_seq(ev, KB_SEQ_EXEC);
+    ev->first_exec_ns = ts;
+    ts += 5000000000ULL;
+    kb_evidence_set_flag(ev, KB_EV_EXEC_FROM_TMP, ts);
+    ts += 5000000000ULL;
+    kb_evidence_set_flag(ev, KB_EV_OUTBOUND_CONNECT, ts);
+    kb_evidence_push_seq(ev, KB_SEQ_OUTBOUND_CONNECT);
+    ts += 5000000000ULL;
+    kb_evidence_set_flag(ev, KB_EV_RWX_MAPPING, ts);
+    kb_evidence_push_seq(ev, KB_SEQ_RWX_MAP);
+    kb_behavior_result_t r = kb_behavior_evaluate(ev);
+    assert(r.new_state == KB_STATE_COMPROMISED);
+    assert(r.reason == KB_REASON_KNOWN_IOC_SEQUENCE);
+}
+
+static void test_jit_scoped_process_cross_process_write_is_not_scoped(void)
+{
+    kb_evidence_init(); kb_behavior_init(); kb_scoring_init();
+    uint64_t ts = 1000000000ULL;
+    kb_evidence_t *ev = kb_evidence_get_or_create(5105, 1, 1000, "java", ts);
+    ev->jit_scoped = 1;
+    kb_evidence_set_flag(ev, KB_EV_PROC_MEM_WRITE, ts);
+    kb_evidence_push_seq(ev, KB_SEQ_PROC_MEM_WRITE);
+    kb_behavior_result_t r = kb_behavior_evaluate(ev);
+    assert(r.new_state == KB_STATE_BORDERLANDS);
+    assert(r.reason == KB_REASON_PROC_MEM_WRITE);
+}
+
+
 int main(void)
 {
     printf("╔══════════════════════════════════════════════╗\n");
@@ -397,6 +501,11 @@ int main(void)
     RUN_TEST(test_b1_shell_connect_flag_combination);
     RUN_TEST(test_process_counters_and_latched_sequence_patterns);
     RUN_TEST(test_bytes_sent_helper_is_monotone_saturating_and_dirties_counters);
+    RUN_TEST(test_jit_undeclared_process_memory_mappings_reach_borderlands);
+    RUN_TEST(test_jit_scoped_process_memory_mappings_alone_do_not_escalate);
+    RUN_TEST(test_jit_scoped_process_still_escalates_on_other_evidence);
+    RUN_TEST(test_jit_scoped_process_chain_rules_see_raw_flags);
+    RUN_TEST(test_jit_scoped_process_cross_process_write_is_not_scoped);
 
     printf("\nAll unit tests passed successfully!\n");
     return 0;

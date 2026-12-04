@@ -163,8 +163,18 @@ typedef struct {
     double   advisory_ema;
     double   advisory_composite;
 
+    // JIT scoping (docs/development/jit-scoping-design.md): set at exec when the executable matches an
+    // operator-declared JIT runtime (jitpolicy.yaml, pushed by kbd). For such a process the generic
+    // escalator rules ignore KB_JIT_SCOPE_MASK; chain and corroborated rules still see every flag.
+    uint8_t  jit_scoped;
+
     int      in_use;
 } kb_evidence_t;
+
+// Memory evidence a declared JIT runtime produces routinely (anonymous executable mappings, RWX
+// mappings, W->X transitions). A cross-process write (KB_EV_PROC_MEM_WRITE) is deliberately NOT in
+// this mask: a JIT never writes into another process.
+#define KB_JIT_SCOPE_MASK  (KB_EV_ANON_EXEC | KB_EV_RWX_MAPPING | KB_EV_WX_TRANSITION)
 
 // ── Evidence store API ────────────────────────────────────────────────────
 #define KB_EVIDENCE_MAX_PROCS 10240
