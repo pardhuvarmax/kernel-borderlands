@@ -52,8 +52,9 @@ install:
 	install -Dm755 bin/mcp-server $(DESTDIR)$(BINDIR)/mcp-server
 
 # Everything a package needs beyond the six binaries. Explicit file lists
-# only — never a directory glob — because kb-core/ and kb-control-plane/ hold
-# dev-only ssh_host_ed25519_key / authorized_keys files that must never ship.
+# only — never a directory glob — because older working copies of kb-core/ and
+# kb-control-plane/ may still hold leftover dev-only ssh_host_ed25519_key /
+# authorized_keys files (git-ignored, unused) that must never ship.
 # Units and the SSH wrapper are rewritten from the dev /usr/local/bin paths to
 # $(BINDIR); the operator sshd config goes to /etc/kb/ (not
 # /etc/ssh/sshd_config.d/, which the host's own sshd also includes and would

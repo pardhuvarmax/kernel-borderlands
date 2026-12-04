@@ -83,11 +83,12 @@ The dashboard must be built \emph{before} \cmd{cargo} compiles \file{kb-tui}. Th
 \end{center}
 
 \begin{kbwarn}[THE PACKAGE USES EXPLICIT FILE LISTS ON PURPOSE]
-The source tree contains development-only \file{ssh_host_ed25519_key} and \file{authorized_keys} files under
-\file{kb-core/} and \file{kb-control-plane/}. They are git-ignored, but they exist on disk. \cmd{install-pkg} names every
-file it ships and never copies a directory wholesale (except the \cmd{kb-aads} Python packages, which are
-listed folder by folder). If you extend the package, keep it that way and re-run the secrets check in
-Section~\ref{sec:secrets}.
+Older working copies may still hold development-only \file{ssh_host_ed25519_key} and \file{authorized_keys} files under
+\file{kb-core/} and \file{kb-control-plane/}: leftovers of the SSH console that used to run inside \cmd{kbd}, git-ignored and
+no longer read by any code. Delete them; they were removed from the repository history and are not part of any release.
+\cmd{install-pkg} names every file it ships and never copies a directory wholesale (except the \cmd{kb-aads} Python
+packages, which are listed folder by folder), so a stray file in the tree cannot ship. If you extend the package, keep it
+that way and re-run the secrets check in Section~\ref{sec:secrets}.
 \end{kbwarn}
 
 \section{What the unit files are rewritten to}
