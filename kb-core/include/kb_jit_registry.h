@@ -31,4 +31,13 @@ int  kb_jit_registry_match(const char *exec_path);
 // (the usual sign of a container-view versus host-view path mismatch); *declared gets that entry.
 int  kb_jit_registry_near_miss(const char *exec_path, const char **declared);
 
+// Discovery aid, independent of the registry: the sensor logs "[JIT] candidate: ..." the first time an UNDECLARED process
+// maps anonymous executable memory, once per distinct executable path, so an operator can see which paths to declare.
+// A fixed table remembers the paths already reported; when it is full no further candidates are reported (bounded
+// memory and log volume, by design).
+#define KB_JIT_CANDIDATE_SLOTS  128
+void kb_jit_candidate_reset(void);
+// 1 the first time exe is seen; 0 if already reported, empty, NULL, or the table is full.
+int  kb_jit_candidate_first_seen(const char *exe);
+
 #endif

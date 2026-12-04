@@ -1,0 +1,11 @@
+--- a/lid_ds/sim/dockerize.py
++++ b/lid_ds/sim/dockerize.py
+@@ -29,7 +29,7 @@
+         volumes=volumes,
+         detach=True,
+         stdin_open=True,
+-        tty=True,
++        tty=(os.environ.get("KB_LIDDS_NO_TTY") != "1"),
+         remove=True,
+         privileged=privileged)
+     return container

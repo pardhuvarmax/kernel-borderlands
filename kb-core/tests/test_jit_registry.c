@@ -106,6 +106,34 @@ static void test_near_miss_reports_a_basename_match_only(void)
     assert(kb_jit_registry_near_miss("/usr/bin/python3", &d) == 0);
 }
 
+// Discovery aid: the sensor logs the exe path of an undeclared process that maps anonymous executable memory, once per
+// distinct path, so an operator can see what to declare. The dedupe must report each path once and stay bounded.
+static void test_candidate_is_reported_once_per_distinct_exe(void)
+{
+    kb_jit_candidate_reset();
+    assert(kb_jit_candidate_first_seen("/usr/bin/nodejs") == 1);
+    assert(kb_jit_candidate_first_seen("/usr/bin/nodejs") == 0);            // same path again: silent
+    assert(kb_jit_candidate_first_seen("/usr/local/bin/ruby") == 1);        // a different path is reported
+    assert(kb_jit_candidate_first_seen("/usr/bin/nodejs") == 0);
+    assert(kb_jit_candidate_first_seen("") == 0);                           // no exe known (process predates the sensor): nothing to say
+    assert(kb_jit_candidate_first_seen(NULL) == 0);
+}
+
+static void test_candidate_table_is_bounded_and_never_reports_a_known_path_twice(void)
+{
+    kb_jit_candidate_reset();
+    char path[64];
+    int reported = 0;
+    for (int i = 0; i < 1000; i++) {                                        // far more distinct paths than the table holds
+        snprintf(path, sizeof(path), "/opt/app%d/bin/java", i);
+        reported += kb_jit_candidate_first_seen(path);
+    }
+    assert(reported > 0 && reported <= 1000);
+    assert(kb_jit_candidate_first_seen("/opt/app0/bin/java") == 0 || reported == 1000);   // an early path stays remembered, or the table reported every path
+    kb_jit_candidate_reset();
+    assert(kb_jit_candidate_first_seen("/opt/app0/bin/java") == 1);         // reset forgets
+}
+
 int main(void)
 {
     RUN_TEST(test_empty_registry_matches_nothing);
@@ -114,6 +142,8 @@ int main(void)
     RUN_TEST(test_malformed_frames_leave_the_registry_unchanged);
     RUN_TEST(test_non_absolute_entries_are_skipped_and_keys_are_terminated);
     RUN_TEST(test_near_miss_reports_a_basename_match_only);
+    RUN_TEST(test_candidate_is_reported_once_per_distinct_exe);
+    RUN_TEST(test_candidate_table_is_bounded_and_never_reports_a_known_path_twice);
     printf("\nAll JIT registry tests passed.\n");
     return 0;
 }

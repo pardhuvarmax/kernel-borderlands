@@ -16,6 +16,14 @@ has a default route. Read the protocol first: `docs/development/detection-evalua
 Score a corpus with `../lidds_score.py`, per-rule transitions with `../rule_trace.py`, per-process zones with `../lidds_kb_view.py`.
 The held-out and external sets are spent for the configurations they were registered against; do not re-run them to tune.
 
+## The no-tty patch
+
+LID-DS starts every container with `tty=True`, which makes the sensor treat any in-container shell as an operator shell and
+silences `shell_spawn_suspicious` for the whole dataset. `dockerize-no-tty.patch` (apply inside `~/LID-DS` with `patch -p1`,
+keep a `dockerize.py.orig-tty` backup) gates that on the environment: with `KB_LIDDS_NO_TTY=1` containers get no tty, without it
+nothing changes. Run with `--cmd-template "sudo -n env KB_LIDDS_NO_TTY=1 {python} main.py {normal} {seconds} {exploit}"`.
+This patch was lost once when a clone was deleted; keep it here.
+
 ## Layout the scripts expect on the lab VM
 
 ```

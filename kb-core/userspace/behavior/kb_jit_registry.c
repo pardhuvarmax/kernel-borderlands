@@ -87,3 +87,26 @@ int kb_jit_registry_near_miss(const char *exec_path, const char **declared)
     }
     return 0;
 }
+
+static char candidates[KB_JIT_CANDIDATE_SLOTS][KB_JIT_PATH_KEY_SIZE];
+static int  candidate_count;
+
+void kb_jit_candidate_reset(void)
+{
+    memset(candidates, 0, sizeof(candidates));
+    candidate_count = 0;
+}
+
+int kb_jit_candidate_first_seen(const char *exe)
+{
+    if (!exe || !*exe)
+        return 0;
+    for (int i = 0; i < candidate_count; i++)
+        if (strncmp(candidates[i], exe, KB_JIT_PATH_KEY_SIZE - 1) == 0)
+            return 0;
+    if (candidate_count >= KB_JIT_CANDIDATE_SLOTS)
+        return 0;
+    strncpy(candidates[candidate_count], exe, KB_JIT_PATH_KEY_SIZE - 1);
+    candidate_count++;
+    return 1;
+}

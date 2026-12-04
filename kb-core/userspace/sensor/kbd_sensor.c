@@ -1795,6 +1795,8 @@ static kb_scoring_result_t process_behavior_and_score(const struct kb_unified_ev
             case KB_EVT_PROCESS_EXEC: {
                 kb_evidence_set_flag(ev, KB_EV_NONE, ts);
                 kb_evidence_push_seq(ev, KB_SEQ_EXEC);
+                strncpy(ev->exe, (const char *)e->filename, sizeof(ev->exe) - 1);   // remembered for the JIT discovery line
+                ev->exe[sizeof(ev->exe) - 1] = '\0';
                 // JIT scoping: re-evaluated on every exec, because execve replaces the image (a scoped
                 // process that execs something undeclared stops being scoped). The log line is the only
                 // trace of scoping the sensor can emit, so it is never silent.
@@ -1888,6 +1890,10 @@ static kb_scoring_result_t process_behavior_and_score(const struct kb_unified_ev
                     (e->prot & 0x4 /* PROT_EXEC */)) {
                     kb_evidence_set_flag(ev, KB_EV_ANON_EXEC, ts);
                     kb_evidence_push_seq(ev, KB_SEQ_ANON_EXEC);
+                    // Discovery: name the executable behind an undeclared process's anonymous-exec mapping, once per path.
+                    if (!ev->jit_scoped && kb_jit_candidate_first_seen(ev->exe))
+                        printf("[JIT] candidate: PID=%u comm=%s exe=%.60s maps anonymous executable memory "
+                               "(declare this path in jitpolicy.yaml only if it is a JIT runtime)\n", pid, ev->comm, ev->exe);
                 }
                 switch (kb_classify_memory_event(e->addr, e->prot, e->rwx)) {
                 case KB_MEM_CROSS_PROCESS_WRITE:

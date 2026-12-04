@@ -167,6 +167,7 @@ typedef struct {
     // operator-declared JIT runtime (jitpolicy.yaml, pushed by kbd). For such a process the generic
     // escalator rules ignore KB_JIT_SCOPE_MASK; chain and corroborated rules still see every flag.
     uint8_t  jit_scoped;
+    char     exe[64];               // executable path from the exec event (truncated), for JIT discovery logging; empty if the process predates the sensor
 
     int      in_use;
 } kb_evidence_t;
