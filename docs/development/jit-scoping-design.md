@@ -173,3 +173,10 @@ stated cost. Controls were unchanged. One pre-registered expectation was **not m
 audit lost entries in 7 ON runs; the sensor behaved identically and a diagnostic did not reproduce it; cause unknown, open). Scoped coverage is 126 of 163 JIT
 processes confirmed, 37 unverifiable because journald suppressed lines. A pre-existing finding this exposed: `shell_spawn_suspicious` makes every no-tty scenario's
 normal run reach SUSPICIOUS, so the shipped tty dataset hides a SUSPICIOUS-level false-positive source as well as the benefit.
+
+Added 2026-12-05 from a peer session's live observation (not measured by me): the sensor's exec hook does not exist until it logs
+"All 6 hooks attached", which comes after the TLS uprobe scan and took several seconds on a lab clone. An exec in that window is never
+seen, so a process started then has no exec path and cannot be scoped (it appears as `[JIT] candidate: ... <unknown: no exec event seen>`),
+and a fixed sleep after a sensor start can race the window. This is one more case of the limit already listed in section 10 (only processes
+exec'd after the sensor is attached are marked). The evaluation driver waited 12 s after each sensor restart before starting runs; whether
+that always exceeded the attach window was not measured, so it is an uncontrolled factor in the scoped-coverage figure (126 of 163 confirmed).
