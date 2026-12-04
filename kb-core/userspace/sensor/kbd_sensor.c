@@ -1777,6 +1777,24 @@ static void maybe_send_process_counters(kb_evidence_t *ev, uint64_t ts_ns, int f
     }
 }
 
+// JIT discovery (docs/development/jit-scoping-design.md): name the executable behind an undeclared process's first
+// anonymous-exec or RWX mapping, once per distinct path. When the sensor never saw this process exec (empty exe), report
+// it by comm so the gap is visible instead of silent.
+static void jit_candidate_note(const kb_evidence_t *ev, uint32_t pid, const char *what)
+{
+    if (ev->jit_scoped)
+        return;
+    char key[KB_JIT_PATH_KEY_SIZE];
+    if (ev->exe[0])
+        snprintf(key, sizeof(key), "%s", ev->exe);
+    else
+        snprintf(key, sizeof(key), "?%s", ev->comm);
+    if (kb_jit_candidate_first_seen(key))
+        printf("[JIT] candidate: PID=%u comm=%s exe=%.60s %s (declare this path in jitpolicy.yaml only if it is a JIT runtime%s)\n",
+               pid, ev->comm, ev->exe[0] ? ev->exe : "<unknown: no exec event seen>", what,
+               ev->exe[0] ? "" : "; the sensor did not see this process exec, so it cannot be scoped by path");
+}
+
 static kb_scoring_result_t process_behavior_and_score(const struct kb_unified_event *e)
 {
     kb_scoring_result_t r = kb_scoring_update(e);
@@ -1890,10 +1908,7 @@ static kb_scoring_result_t process_behavior_and_score(const struct kb_unified_ev
                     (e->prot & 0x4 /* PROT_EXEC */)) {
                     kb_evidence_set_flag(ev, KB_EV_ANON_EXEC, ts);
                     kb_evidence_push_seq(ev, KB_SEQ_ANON_EXEC);
-                    // Discovery: name the executable behind an undeclared process's anonymous-exec mapping, once per path.
-                    if (!ev->jit_scoped && kb_jit_candidate_first_seen(ev->exe))
-                        printf("[JIT] candidate: PID=%u comm=%s exe=%.60s maps anonymous executable memory "
-                               "(declare this path in jitpolicy.yaml only if it is a JIT runtime)\n", pid, ev->comm, ev->exe);
+                    jit_candidate_note(ev, pid, "maps anonymous executable memory");
                 }
                 switch (kb_classify_memory_event(e->addr, e->prot, e->rwx)) {
                 case KB_MEM_CROSS_PROCESS_WRITE:
@@ -1903,6 +1918,7 @@ static kb_scoring_result_t process_behavior_and_score(const struct kb_unified_ev
                 case KB_MEM_RWX_MAPPING:
                     kb_evidence_set_flag(ev, KB_EV_RWX_MAPPING, ts);
                     kb_evidence_push_seq(ev, KB_SEQ_RWX_MAP);
+                    jit_candidate_note(ev, pid, "creates an RWX mapping");
                     break;
                 default:
                     break;
