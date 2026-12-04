@@ -1163,7 +1163,27 @@ func (cp *ControlPlane) logIngestSummaryLoop() {
 	}
 }
 
-func (cp *ControlPlane) ingestSummary() string {
+// IngestStats is every counter that says whether messages are being lost between the sensor and the event feed.
+// It backs both the `[KB] ingest:` log line and GET /api/ingest, so the two cannot disagree.
+type IngestStats struct {
+	ReceivedState       uint64 `json:"received_state"`
+	ReceivedTransition  uint64 `json:"received_transition"`
+	ReceivedExit        uint64 `json:"received_exit"`
+	ReceivedNetflow     uint64 `json:"received_netflow"`
+	ReceivedCounters    uint64 `json:"received_counters"`
+	ParseFailed         uint64 `json:"discarded_parse_failed"`
+	BadMagic            uint64 `json:"discarded_bad_magic"`
+	VersionMismatch     uint64 `json:"discarded_version_mismatch"`
+	StaleTransitions    uint64 `json:"discarded_stale_transitions"`
+	FanoutEvents        uint64 `json:"discarded_fanout_events"`
+	FanoutAlerts        uint64 `json:"discarded_fanout_alerts"`
+	FirstSightTransions uint64 `json:"first_sight_transitions"`
+	SensorConnects      uint64 `json:"sensor_connects"`
+	SensorDisconnects   uint64 `json:"sensor_disconnects"`
+}
+
+// IngestStats reads the counters; each is an independent atomic read, so the set is not a single snapshot.
+func (cp *ControlPlane) IngestStats() IngestStats {
 	fs := ipc.ReadFrameStats()
 	stale, first := cp.TransitionCounters()
 	evDrops, alDrops := cp.FanoutDrops()
@@ -1172,10 +1192,22 @@ func (cp *ControlPlane) ingestSummary() string {
 	for _, n := range fs.ParseFailed {
 		failed += n
 	}
+	return IngestStats{
+		ReceivedState: fs.Received[ipc.WireMsgProcessState], ReceivedTransition: fs.Received[ipc.WireMsgZoneTransition],
+		ReceivedExit: fs.Received[ipc.MsgTypeProcessExit], ReceivedNetflow: fs.Received[ipc.WireMsgNetFlow],
+		ReceivedCounters: fs.Received[ipc.MsgTypeProcessCounters],
+		ParseFailed:      failed, BadMagic: fs.BadMagic, VersionMismatch: fs.VersionMismatch, StaleTransitions: stale,
+		FanoutEvents: evDrops, FanoutAlerts: alDrops, FirstSightTransions: first,
+		SensorConnects: connects, SensorDisconnects: disconnects,
+	}
+}
+
+func (cp *ControlPlane) ingestSummary() string {
+	st := cp.IngestStats()
 	return fmt.Sprintf("received state=%d transition=%d exit=%d netflow=%d counters=%d | discarded parse_failed=%d bad_magic=%d version_mismatch=%d stale_transitions=%d fanout_events=%d fanout_alerts=%d | first_sight_transitions=%d | sensor connects=%d disconnects=%d",
-		fs.Received[ipc.WireMsgProcessState], fs.Received[ipc.WireMsgZoneTransition], fs.Received[ipc.MsgTypeProcessExit],
-		fs.Received[ipc.WireMsgNetFlow], fs.Received[ipc.MsgTypeProcessCounters],
-		failed, fs.BadMagic, fs.VersionMismatch, stale, evDrops, alDrops, first, connects, disconnects)
+		st.ReceivedState, st.ReceivedTransition, st.ReceivedExit, st.ReceivedNetflow, st.ReceivedCounters,
+		st.ParseFailed, st.BadMagic, st.VersionMismatch, st.StaleTransitions, st.FanoutEvents, st.FanoutAlerts,
+		st.FirstSightTransions, st.SensorConnects, st.SensorDisconnects)
 }
 
 // FanoutDrops returns the number of events and alerts discarded since start because a subscriber's buffer was full.

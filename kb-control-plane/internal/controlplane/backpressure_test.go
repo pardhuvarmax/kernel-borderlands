@@ -2,7 +2,10 @@ package controlplane
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -143,5 +146,35 @@ func TestIngestSummaryNamesTheIntegrityCounters(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("ingest summary %q lacks %q", s, want)
 		}
+	}
+}
+
+// GET /api/ingest exports the same counters as the log line, read-only.
+func TestIngestEndpointExportsCounters(t *testing.T) {
+	cp := newTestControlPlane(t)
+	cp.OnProcessState(&ipc.ProcessStateMsg{PID: 504, Comm: "curl", StartTimeNs: 5000, Zone: ipc.ZoneSafe})
+	cp.OnZoneTransition(&ipc.ZoneTransitionMsg{PID: 504, StartTimeNs: 9999, FromZone: ipc.ZoneSafe, ToZone: ipc.ZoneSuspicious, Score: 50, TsNs: 6000})
+	s := &HTTPServer{cp: cp}
+	rec := httptest.NewRecorder()
+	s.handleIngest(rec, httptest.NewRequest(http.MethodGet, "/api/ingest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	var got map[string]uint64
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["discarded_stale_transitions"] != 1 {
+		t.Errorf("discarded_stale_transitions = %d, want 1 (%v)", got["discarded_stale_transitions"], got)
+	}
+	for _, k := range []string{"received_state", "discarded_parse_failed", "discarded_fanout_events", "sensor_connects"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("missing key %q", k)
+		}
+	}
+	rec = httptest.NewRecorder()
+	s.handleIngest(rec, httptest.NewRequest(http.MethodPost, "/api/ingest", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST status %d, want 405", rec.Code)
 	}
 }

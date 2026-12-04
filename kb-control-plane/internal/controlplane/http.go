@@ -50,6 +50,7 @@ func (cp *ControlPlane) StartHTTPServer(addr string) error {
 	mux.HandleFunc("/api/restore", server.requireAPIToken(server.handleRestore))
 	mux.HandleFunc("/api/events", server.handleEvents)
 	mux.HandleFunc("/api/metrics", server.handleMetrics)
+	mux.HandleFunc("/api/ingest", server.handleIngest)
 	mux.HandleFunc("/api/agents", server.handleAgents)
 	mux.HandleFunc("/api/policy", server.handlePolicy)
 	mux.HandleFunc("/api/policy/reload", server.requireAPIToken(server.handlePolicyReload))
@@ -536,6 +537,15 @@ func (s *HTTPServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, metrics)
+}
+
+// handleIngest exports the ingest and discard counters (read-only), the same values as the `[KB] ingest:` log line.
+func (s *HTTPServer) handleIngest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "GET" {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.cp.IngestStats())
 }
 
 // handleIsolate contains a PID at the NAMESPACE level: the kernel LSM hooks
