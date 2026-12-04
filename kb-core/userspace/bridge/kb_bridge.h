@@ -48,6 +48,12 @@
 // C-side receiver only; kb-control-plane has no sender for this yet
 // (open follow-up, same status as KB_WIRE_MSG_CPM_PROTECTED_EXEC above).
 #define KB_WIRE_MSG_CWP_WORKLOADS  8
+// JIT runtimes (docs/development/jit-scoping-design.md): operator-declared executables whose routine
+// anonymous-exec / RWX mappings must not escalate the behaviour state machine. kbd -> sensor, same
+// frame shape as KB_WIRE_MSG_SENSITIVE_PATHS (count + 64-byte zero-padded absolute path keys). The frame
+// REPLACES the registry. Applied by kb_jit_registry_apply_frame(); order-independent, because the
+// connect-time blind readers apply it directly when it arrives ahead of the frame they wait for.
+#define KB_WIRE_MSG_JIT_RUNTIMES  12
 // Per-connection network flow sample (sensor -> kbd), sent from userspace
 // (kbd_sensor.c's handle_event(), NOT the eBPF program) on every
 // KB_EVT_NETWORK_CONNECT event — see docs/development/control-aads/

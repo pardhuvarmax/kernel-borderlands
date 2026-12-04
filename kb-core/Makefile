@@ -122,6 +122,7 @@ SENSOR_SRCS := \
     $(BEHAVIOR)/kb_evidence.c \
     $(BEHAVIOR)/kb_behavior.c \
     $(BEHAVIOR)/kb_rules.c \
+    $(BEHAVIOR)/kb_jit_registry.c \
     $(BRIDGE)/kb_bridge.c
 
 $(BUILD)/kbd_sensor: $(SENSOR_SRCS) $(OUTPUT)/kbd_sensor.skel.h | $(BUILD)

@@ -25,6 +25,7 @@
 #include "../../include/kb_behavior.h"
 #include "../../include/kb_rules.h"
 #include "../bridge/kb_bridge.h"
+#include "../../include/kb_jit_registry.h"
 #include "kb_sha256.h"
 #include <fcntl.h>
 #include <dirent.h>
@@ -1192,6 +1193,36 @@ static void read_cpm_protected_exec_from_bridge(int fd, struct kbd_sensor_bpf *s
     apply_cpm_protected_exec_frame(pkt_buf + 4, length, skel);
 }
 
+// ── JIT runtimes — docs/development/jit-scoping-design.md ──
+//
+// Non-blocking, peek-and-leave (same pattern as read_cpm_protected_exec_from_bridge): consumes a frame
+// only if it is a KB_WIRE_MSG_JIT_RUNTIMES frame, so it never steals a containment command. kbd sends
+// this frame only when the operator created jitpolicy.yaml, and sends it after the rules and
+// sensitive-paths pushes, so the connect-time blind readers have already finished with the socket. It
+// MUST run before handle_incoming_containment_cmd(), which drains (up to 256 bytes) any frame it does
+// not recognise: an unconsumed JIT frame would otherwise be partly drained and desynchronise the stream.
+static void read_jit_runtimes_from_bridge(int fd)
+{
+    uint32_t length = 0;
+    ssize_t n = recv(fd, &length, 4, MSG_PEEK | MSG_DONTWAIT);
+    if (n < 4) return;
+    if (length < 8 || length > KB_JIT_MAX_PAYLOAD) return;
+
+    char pkt_buf[4 + KB_JIT_MAX_PAYLOAD];
+    ssize_t peek_sz = recv(fd, pkt_buf, 4 + length, MSG_PEEK | MSG_DONTWAIT);
+    if (peek_sz < (ssize_t)(4 + length)) return;
+
+    uint8_t msg_type = (uint8_t)pkt_buf[4 + 3];
+    if (msg_type != KB_WIRE_MSG_JIT_RUNTIMES) return;           // not ours; leave for other readers
+
+    recv(fd, pkt_buf, 4 + length, MSG_DONTWAIT);
+    int rc = kb_jit_registry_apply_frame(pkt_buf + 4, length);
+    if (rc < 0)
+        fprintf(stderr, "[JIT] rejected a malformed jit-runtimes frame; the previous registry is unchanged\n");
+    else
+        printf("[JIT] %d declared JIT runtime(s) registered%s\n", rc, rc == 0 ? " (feature off)" : "");
+}
+
 // ── CWP (Critical Workload Protection) — docs/features/CWP.md ──
 //
 // Evaluated strictly after CPM (§2.3, §8's Detection→CPM→CWP→LSM
@@ -1757,6 +1788,26 @@ static kb_scoring_result_t process_behavior_and_score(const struct kb_unified_ev
             case KB_EVT_PROCESS_EXEC: {
                 kb_evidence_set_flag(ev, KB_EV_NONE, ts);
                 kb_evidence_push_seq(ev, KB_SEQ_EXEC);
+                // JIT scoping: re-evaluated on every exec, because execve replaces the image (a scoped
+                // process that execs something undeclared stops being scoped). The log line is the only
+                // trace of scoping the sensor can emit, so it is never silent.
+                if (kb_jit_registry_count() > 0) {
+                    const char *exe = (const char *)e->filename;
+                    uint8_t was = ev->jit_scoped;
+                    ev->jit_scoped = kb_jit_registry_match(exe) ? 1 : 0;
+                    if (ev->jit_scoped && !was)
+                        printf("[JIT] PID=%u scoped: exe=%.120s (anonymous-exec/RWX mappings no longer escalate on their own)\n",
+                               pid, exe);
+                    else if (!ev->jit_scoped) {
+                        const char *declared = NULL;
+                        static char last_near_miss[128];
+                        if (kb_jit_registry_near_miss(exe, &declared) && strncmp(last_near_miss, exe, sizeof(last_near_miss) - 1) != 0) {
+                            strncpy(last_near_miss, exe, sizeof(last_near_miss) - 1);
+                            printf("[JIT] near miss: exec %.100s is not declared but %.60s is (path as seen by the sensor differs?)\n",
+                                   exe, declared);
+                        }
+                    }
+                }
                 uint64_t exec_flags = kb_evidence_classify_exec_path((const char *)e->filename);
                 // SPAWNED_SHELL means a shell started by a non-interactive
                 // process; a shell on a controlling tty is an operator.
@@ -2661,6 +2712,7 @@ int main(void)
         if (control_fd >= 0) {
             read_cpm_protected_exec_from_bridge(control_fd, skel);
             read_cwp_workloads_from_bridge(control_fd, skel);
+            read_jit_runtimes_from_bridge(control_fd);     // before the containment handler, which drains unknown frames
             handle_incoming_containment_cmd(control_fd, skel);
         }
 
