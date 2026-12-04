@@ -1,6 +1,7 @@
 # Identity-scoped handling of JIT runtimes in the behaviour engine: design proposal
 
-**Status:** PROPOSAL, written 2026-12-04. No code written. Needs two owner decisions (section 8) before implementation.
+**Status:** PROPOSAL, written 2026-12-04; **D1 and D2 decided 2026-12-04 (section 8)**, implementation may start. Section 4 step 1
+is amended by D2: the list lives in its own file `jitpolicy.yaml`, not in `policy.yaml`.
 **Author:** Pardhu (with Claude). **Consulted:** `docs/development/core-control/behavior-engine.md` (updated today to match the
 shipped rules), `docs/development/core-control/wire-protocol.md`, `docs/features/CWP.md` (section 5 identity, section 11
 evasion), `docs/architecture/kbd-contracts.md`, `docs/development/detection-evaluation-protocol.md` (sections 8 to 10).
@@ -115,7 +116,11 @@ Follows the protocol: no tuning on held-out data, run once, intervals, honest ca
   firing, that is reported as a real loss of (illusory) signal, and the design is judged on whether operators prefer a quiet
   zone with missed memory-only attacks to a saturated one.
 
-## 8. Decisions needed before implementation
+## 8. Decisions (owner, 2026-12-04)
+
+**Decided:** D1 = yes, one additive `msg_type` with the peek-and-leave reader. D2 = a **separate file `jitpolicy.yaml`** (neither
+`policy.yaml` nor CWP's signed `workloads.yaml`); kbd takes it through its own flag, a missing file means feature inert. The
+original options and reasoning follow.
 
 - **D1 (wire contract):** adding one new `msg_type` (kbd to sensor registry frame) is an additive wire change.
   `docs/architecture/kbd-contracts.md` and `wire-protocol.md` treat the contract as locked, so this needs the owner's explicit
