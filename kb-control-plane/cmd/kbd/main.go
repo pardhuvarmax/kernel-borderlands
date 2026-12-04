@@ -20,6 +20,7 @@ var (
 	policyPath          string
 	rulesPath           string
 	workloadsPath       string
+	jitPolicyPath       string
 	workloadsPubKeyPath string
 	allowlistPath       string
 	httpAddr            string
@@ -44,6 +45,8 @@ func init() {
 		"path to rules.yaml (dynamic attack-chain rules pushed to the sensor at connect time); empty disables the push, sensor falls back to compiled-in default rules")
 	rootCmd.Flags().StringVar(&workloadsPath, "workloads", "config/workloads.yaml",
 		"path to workloads.yaml (CWP protected-workload registry, docs/features/CWP.md); empty disables CWP entirely. A missing file is not an error — CWP just has nothing registered")
+	rootCmd.Flags().StringVar(&jitPolicyPath, "jitpolicy", "config/jitpolicy.yaml",
+		"path to jitpolicy.yaml (executables declared as JIT runtimes: their anonymous-exec/RWX mappings no longer escalate a process on their own, docs/development/jit-scoping-design.md). A missing file leaves the feature off and sends nothing to the sensor; an existing file requires a sensor build with the JIT registry reader, and to turn scoping off again set `runtimes: []` instead of deleting the file")
 	rootCmd.Flags().StringVar(&allowlistPath, "allowlist", "config/allowlist.yaml",
 		"path to allowlist.yaml (comm names exempt from AUTOMATIC containment, honoured only when the running executable is under a trusted system directory; zone changes are still recorded and reported). A missing file is not an error; empty disables")
 	rootCmd.Flags().StringVar(&workloadsPubKeyPath, "workloads-pubkey", "",
@@ -85,6 +88,9 @@ func runDaemon(cmd *cobra.Command, args []string) {
 		log.Fatalf("Failed to load allowlist: %v", err)
 	}
 	cp.SetAllowlist(allowlistPath, al)
+	if err := cp.SetJITPolicy(jitPolicyPath); err != nil {
+		log.Fatalf("Failed to load JIT policy: %v", err)
+	}
 	if al.Len() > 0 {
 		log.Printf("[KB] allowlist: %d entr%s from %s (honoured only for executables under trusted system directories)", al.Len(), map[bool]string{true: "y", false: "ies"}[al.Len() == 1], allowlistPath)
 	}

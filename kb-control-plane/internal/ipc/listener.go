@@ -31,6 +31,28 @@ type Listener struct {
 
 	cwpWorkloadsMu sync.Mutex
 	cwpWorkloads   []CWPWorkloadEntry // set via SetCWPWorkloads, pushed to each newly-connected sensor
+
+	jitMu      sync.Mutex
+	jitPaths   []string // set via SetJITRuntimes, pushed to each newly-connected sensor
+	jitEnabled bool     // false (the default) means no JIT frame is ever sent
+}
+
+// SetJITRuntimes configures the JIT-runtime registry pushed to every sensor that connects from now on
+// (docs/development/jit-scoping-design.md). enabled is false when no jitpolicy.yaml exists: then nothing is
+// sent, so a sensor build without the reader is never handed a frame it would have to drain. enabled with an
+// empty list sends an empty frame, which switches scoping off in a sensor that already holds a registry.
+// Restart/reconnect-only, like SetSensitivePaths.
+func (l *Listener) SetJITRuntimes(paths []string, enabled bool) {
+	l.jitMu.Lock()
+	defer l.jitMu.Unlock()
+	l.jitPaths = append([]string(nil), paths...)
+	l.jitEnabled = enabled
+}
+
+func (l *Listener) getJITRuntimes() ([]string, bool) {
+	l.jitMu.Lock()
+	defer l.jitMu.Unlock()
+	return append([]string(nil), l.jitPaths...), l.jitEnabled
 }
 
 // SetSensitivePaths updates the operator-supplied sensitive-path
@@ -256,6 +278,16 @@ func (l *Listener) pushConnectTimeFrames(conn net.Conn) {
 	if wl := l.getCWPWorkloads(); len(wl) > 0 {
 		if err := SendCWPWorkloads(conn, wl); err != nil {
 			log.Printf("[IPC] failed to send CWP workloads to sensor: %v", err)
+		}
+	}
+
+	// JIT runtimes (docs/development/jit-scoping-design.md). Sent LAST, after the rules and sensitive-paths
+	// frames the sensor's blind connect-time readers consume, and only when the operator created jitpolicy.yaml
+	// (see SetJITRuntimes). The sensor takes it through its non-blocking peek-and-leave poll
+	// (read_jit_runtimes_from_bridge), which runs before the containment-command handler.
+	if paths, on := l.getJITRuntimes(); on {
+		if err := SendJITRuntimes(conn, paths); err != nil {
+			log.Printf("[IPC] failed to send JIT runtimes to sensor (scoping stays off or unchanged): %v", err)
 		}
 	}
 }

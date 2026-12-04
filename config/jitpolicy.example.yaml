@@ -1,0 +1,29 @@
+# jitpolicy.example.yaml: executables declared as JIT runtimes (docs/development/jit-scoping-design.md).
+#
+# Copy to /etc/kb/jitpolicy.yaml and start kbd with --jitpolicy /etc/kb/jitpolicy.yaml to enable. There is deliberately
+# NO config/jitpolicy.yaml in the repository: with no file, kbd sends nothing to the sensor and the feature is off.
+#
+# What it does: a JIT runtime (JVM, V8, Ruby, PHP opcache, ...) maps anonymous executable and RWX memory as part of
+# normal operation. Without scoping, those mappings alone walk the process to BORDERLANDS (first_anomaly_observed,
+# anon_exec_mapping_suspicious, rwx_memory_abuse), which hides every later attack signal behind a saturated zone and
+# makes automatic containment fire on ordinary workloads. For a declared runtime those generic escalators ignore
+# anonymous-exec / RWX / W->X evidence. Every other signal (shell spawn, outbound connect, C2 ports, credential reads,
+# cross-process writes) and every chain rule (known IOC sequence, ptrace and /proc injection) is unchanged, and the raw
+# evidence is still recorded and reported.
+#
+# Rules for entries:
+#   - path is the executable as the kernel reports it at exec: absolute, canonical (no "..", "//" or trailing "/"), at
+#     most 63 bytes, compared EXACTLY. A symlink or a different location does not match. In a container, list the
+#     path inside the container. Watch the sensor log for "[JIT] near miss" lines, which name a declared runtime that
+#     was exec'd under a different path.
+#   - List only runtimes that genuinely JIT. Declaring an interpreter that does not (for example python3) blinds the
+#     sensor to lone RWX shellcode staging in every script that process runs.
+#   - Scoping applies to the process that exec'd the declared path. Children do not inherit it, and processes that were
+#     already running when the sensor started are not marked.
+#   - At most 64 entries. Unknown keys are an error ("sha256" is not implemented yet and is refused, not ignored).
+#
+# To switch scoping off again, set `runtimes: []` (an empty list is pushed, which clears a running sensor) rather than
+# deleting the file (a missing file sends nothing, so a sensor that already holds a registry keeps it until it restarts).
+runtimes: []
+#  - path: /usr/local/openjdk-8/bin/java
+#  - path: /usr/bin/ruby
