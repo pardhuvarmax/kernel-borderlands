@@ -6,6 +6,10 @@ All notable changes to the **Kernel Borderlands** project are documented below.
 
 ## [Unreleased] - 2026-11-01
 
+### Documentation
+
+- **Behaviour-engine doc reconciled with the shipped rules, and a design for identity-scoped JIT handling (2026-12-04).** `docs/development/core-control/behavior-engine.md` omitted six shipped rules (`first_anomaly_observed`, `anon_exec_mapping_suspicious`, `shell_spawn_suspicious`, `rapid_connect_burst_borderlands`, `injection_proc_mem_compromised`, `escalation_exfil_compromised`) and implied a lone memory mapping from a clean process cannot reach BORDERLANDS; the owner decided the code is authoritative, so the table now lists all rules and records the measured JIT-saturation limitation. New proposal `docs/development/jit-scoping-design.md` (no code): operator-declared JIT runtimes by executable identity, applied only to the generic escalators, default off, with a draft pre-registration (held-out set on a fresh clone, tty and no-tty arms) and two decisions for the owner (an additive wire message; where the list lives). It states plainly that the exploit-side 5/5 on JIT workloads is not detection, so the claim is a meaningful zone, not a higher attack rate. Developer: Pardhu.
+
 ### Infrastructure
 
 - **`UbuntuVM-eBPF`: fixed the failing `logrotate.service` (2026-12-04).** The Oct 29 size cap `/etc/logrotate.d/zz-syslog-cap` (200 MB, rotate 2, copytruncate) named `/var/log/syslog`, which the stock `/etc/logrotate.d/rsyslog` stanza also names; logrotate rejects the duplicate, skipped the cap and exited 1, so the cap never applied. Removed `/var/log/syslog` from the stock stanza (VM-only edit, originals backed up in `/var/backups/kb-20261204/` on the VM) so the cap owns that file; `logrotate -d` is clean and the service now succeeds. Nothing was rotated or deleted by the fix. Caveat: `rsyslog` is a package conffile, so an upgrade that restores it brings the duplicate (and the failure) back until the line is removed again. Boot check after the snapshot merge: clean, isolated, services healthy. Developer: Pardhu.

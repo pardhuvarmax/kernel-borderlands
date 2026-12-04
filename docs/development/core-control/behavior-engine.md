@@ -34,16 +34,32 @@ Process states are strictly ordered to prevent detection evasion, except for **d
 | **SAFE** | **OBSERVED** | `unexpected_outbound_connection` | Outbound TCP/UDP connection | `KB_REASON_OUTBOUND_CONNECT` |
 | **SAFE** | **OBSERVED** | `privilege_change_observed` | Drop in UID/EUID or cap expansion | `KB_REASON_PRIVILEGE_CHANGE` |
 | **SAFE** | **OBSERVED** | `high_syscall_entropy_observed` | Syscall profile KL-divergent deviation | `KB_REASON_HIGH_SYSCALL_ENTROPY` |
+| **SAFE** | **OBSERVED** | `first_anomaly_observed` | Any anomaly flag set (catch-all first step; OBSERVED maps to the SAFE zone, so it is not visible to the control plane) | `KB_REASON_FIRST_ANOMALY` |
 | **OBSERVED** | **SUSPICIOUS** | `multi_anomaly_suspicious` | 3+ distinct anomalous indicators set | `KB_REASON_MULTI_ANOMALY` |
 | **OBSERVED** | **SUSPICIOUS** | `privilege_plus_network_suspicious` | Privilege change + outbound connect | `KB_REASON_PRIVILEGE_PLUS_NETWORK` |
 | **OBSERVED** | **SUSPICIOUS** | `cred_file_access_suspicious` | Touch shadow, passwd, sudoers, or SSH key | `KB_REASON_CRED_FILE_ACCESS` |
-| **SUSPICIOUS** | **BORDERLANDS** | `rwx_memory_abuse` | RWX mapping by an already-suspicious process (a plain RWX mapping from a clean process is not enough: JITs and browsers map RWX) | `KB_REASON_RWX_MEMORY` |
+| **OBSERVED** | **SUSPICIOUS** | `anon_exec_mapping_suspicious` | Anonymous executable memory mapping (`KB_EV_ANON_EXEC`), by itself | `KB_REASON_ANON_EXEC_MAPPING` |
+| **OBSERVED** | **SUSPICIOUS** | `shell_spawn_suspicious` | Shell spawn (`KB_EV_SPAWNED_SHELL`; not set when the exec has a controlling tty, i.e. an operator shell) | `KB_REASON_SHELL_SPAWN` |
+| **SUSPICIOUS** | **BORDERLANDS** | `rwx_memory_abuse` | RWX mapping by an already-suspicious process. The rule's source state keeps a lone RWX mapping from a *clean* process from escalating, but `anon_exec_mapping_suspicious` (above) makes a process SUSPICIOUS on a plain anonymous-exec mapping, so a JIT runtime (which does both) reaches BORDERLANDS without any other evidence; see the note below | `KB_REASON_RWX_MEMORY` |
 | **any** (Direct) | **BORDERLANDS** | `proc_mem_write_borderlands` | Cross-process memory write (`process_vm_writev` / proc mem), from any state | `KB_REASON_PROC_MEM_WRITE` |
 | **SUSPICIOUS** | **BORDERLANDS** | `ptrace_injection_borderlands` | Ptrace call from suspicious process | `KB_REASON_PTRACE_INJECTION` |
 | **SUSPICIOUS** | **BORDERLANDS** | `c2_port_connection` | Connection to common C2 port (e.g. 4444) | `KB_REASON_C2_PORT_CONNECT` |
+| **SUSPICIOUS** | **BORDERLANDS** | `rapid_connect_burst_borderlands` | Rapid connections to multiple distinct destination IPs (`KB_EV_RAPID_CONNECT_BURST`) | `KB_REASON_RAPID_CONNECT_BURST` |
 | **BORDERLANDS** | **COMPROMISED** | `reverse_shell_compromised` | Sequence: Outbound Connect $\rightarrow$ Spawn Shell | `KB_REASON_REVERSE_SHELL_CHAIN` |
 | **BORDERLANDS** | **COMPROMISED** | `injection_ptrace_compromised` | Sequence: RWX Mapping $\rightarrow$ Ptrace Injection | `KB_REASON_INJECTION_CHAIN` |
+| **BORDERLANDS** | **COMPROMISED** | `injection_proc_mem_compromised` | Sequence: RWX Mapping $\rightarrow$ cross-process memory write (in <30s) | `KB_REASON_INJECTION_CHAIN` |
+| **BORDERLANDS** | **COMPROMISED** | `escalation_exfil_compromised` | Privilege gained + outbound connect + credential-file access (shadow, passwd or SSH key) within 120 s | `KB_REASON_ESCALATION_EXFIL_CHAIN` |
 | **SAFE** (Direct) | **COMPROMISED** | `known_ioc_sequence` | Sequence: Exec $\rightarrow$ Outbound $\rightarrow$ RWX (in <30s) | `KB_REASON_KNOWN_IOC_SEQUENCE` |
+
+**Reconciled 2026-12-04 (code is authoritative here).** This table previously omitted six shipped rules (`first_anomaly_observed`,
+`anon_exec_mapping_suspicious`, `shell_spawn_suspicious`, `rapid_connect_burst_borderlands`, `injection_proc_mem_compromised`,
+`escalation_exfil_compromised`), all present since the first behaviour-engine commit, and implied that a lone memory mapping from
+a clean process cannot reach BORDERLANDS. It can: owners decided the shipped rules stand and the documentation follows them.
+**Known limitation, measured:** on JIT-heavy workloads (Rails, Ruby, Tomcat/JVM, ZipSlip) a *normal* run and an exploit run
+trip the identical chain (`first_anomaly_observed`, `anon_exec_mapping_suspicious`, `rwx_memory_abuse`) and both end in
+BORDERLANDS, so the zone does not separate attack from normal there, and any later attack signal is hidden behind a zone that is
+already saturated (`docs/development/detection-evaluation-protocol.md` section 10). The planned mitigation is identity-scoped,
+operator-declared handling of known JIT runtimes, not a change to these rules.
 
 ---
 
