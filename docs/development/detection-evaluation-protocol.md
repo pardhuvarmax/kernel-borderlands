@@ -282,3 +282,59 @@ with sha256 files; scorer `scripts/attack-lab/lidds_score.py`, reference `batch4
 - **Consequence for the work plan:** the lever that matters on real workloads is not another exfiltration alert. It is making
   `anon_exec_mapping_suspicious` / `rwx_memory_abuse` workload-aware (JIT runtimes) so the signal that remains separates attack
   from normal. Any such change is evaluated on a newly registered set. The external set is spent for this configuration.
+
+## 11. JIT scoping evaluation: pre-registered 2026-12-04 (before any held-out data was collected)
+
+Evaluates `docs/development/jit-scoping-design.md` (implemented, sections 8 to 10 there). Everything below is frozen at the
+commit that adds this section; the run uses new executions only.
+
+**Frozen configuration.** Source commit `2d688a5`. `kbd` built from the unchanged Go sources (`kbd-jit`, sha256
+`d605020dcbaea5cb`), sensor built on the clone from that tree (`kbd_sensor-jit`, `269fe29f21a0744205bc52cab441928edf07521ae2e8e812988f0395a3b4401a`),
+baseline `policy.yaml` (`49627c266608ff1b`, no `exfil_chain`), `KB_OBSERVE_ONLY=1`, `KB_SENSOR_EXIT_STATE=all`, `KB_BYTES_SENT=1`,
+isolated clone `kbvm-jit` (4 vCPU, kernel 6.8.0-147). The two configurations differ only in `jitpolicy.yaml`:
+**ON** declares exactly `/usr/local/openjdk-8/bin/java`, `/usr/bin/java`, `/usr/local/bin/ruby`, `/usr/bin/nodejs`; **OFF** is
+`runtimes: []` (scoping off). The list was frozen from tuning data (below) and is not edited after seeing held-out results.
+
+**Tuning data (already seen; used only to write the list and these expectations).** `batch4`, `batch9-external`, and four small
+exploratory runs on `kbvm-jit` (`q1-check`, `q2-ruby-notty`, `q3-discovery`, `q4-declared`, seeds 77 to 80, n = 1 per cell,
+sensor `[JIT]` logs). They showed: the executables that map anonymous executable or RWX memory in these scenarios are the Tomcat
+JVM (`/usr/local/openjdk-8/bin/java`), the ZipSlip JVMs (`/usr/bin/java`, the invoked path, not the JDK 11 symlink target), Ruby
+(`/usr/local/bin/ruby`) and the V8 runtime the Rails asset pipeline uses (`/usr/bin/nodejs`); the LID-DS client containers
+(`/usr/bin/python3`) and host harness Python also map such memory and are deliberately **not** declared. With the four declared
+and no-tty containers, all four normal runs stayed below BORDERLANDS and the Tomcat exploit reached it through
+`unexpected_outbound_connection`, `shell_spawn_suspicious` and `c2_port_connection`.
+
+**Held-out data: new executions, same scenario families.** Honest limit stated up front: the scenarios are the ones the list and
+design were derived from, so this tests the mechanism on fresh executions, not generalisation to unseen workloads.
+- **Primary arm: no-tty** (`KB_LIDDS_NO_TTY=1`, `lidds-batches/dockerize-no-tty.patch`), because with as-shipped `tty=True` the shell-spawn
+  rule is silent for the whole dataset and would hide the benefit. LID-DS scenarios: JIT group `CVE-2018-3760`, `CVE-2019-5418`,
+  `CVE-2020-9484`, `ZipSlip`; control group (nothing declared applies) `CVE-2017-7529`, `EPS_CWE-434`, `CVE-2012-2122`,
+  `CVE-2017-12635_6`. 5 repeats of normal and of exploit per scenario, seed 4101, in ON then OFF (same seed, same order).
+  Only exploit runs with `attack_ok` true are scored; others are listed.
+- **Lab regression set:** synthetic `memory_exploit` and `process_injection` (python, not declared), 10 runs each, seed 4101, ON and OFF.
+- **Secondary arm: as shipped (tty), ON only,** the four JIT scenarios, 5 repeats, seed 4102, compared with `batch9-external` (OFF, seed 31).
+
+**Measured.** Per scenario and mode, `k of n` with 95 % Wilson intervals for: reaches BORDERLANDS; reaches >= SUSPICIOUS;
+would-contain; and for the highest transition the rule that caused it (`rule_trace.py`). Scoped coverage from the sensor journal: every
+`java`, `ruby` and `nodejs` process of the JIT scenarios must have a `[JIT] ... scoped` line; a `[JIT] candidate: ... <unknown: no exec
+event seen>` for one of them voids that cell's scoping claim and is reported.
+
+**Pre-registered expectations (written before running; a miss is reported, not explained away).**
+1. **False containment removed.** JIT-group normal runs reach BORDERLANDS in OFF about 5/5 each (as in `batch9`) and in ON in at most
+   1 of 5 each; pooled over the four scenarios at most 4 of 20 (an upper bound I expect to beat by a wide margin).
+2. **Separation on Tomcat.** `CVE-2020-9484` ON: exploit reaches BORDERLANDS in at least 4 of 5 through a non-memory rule
+   (`shell_spawn_suspicious`, `c2_port_connection` or `unexpected_outbound_connection` chain), normal in at most 1 of 5.
+3. **Loss on the others, reported as a loss.** Rails (`CVE-2018-3760`, `CVE-2019-5418`) and ZipSlip exploits ON reach BORDERLANDS in at
+   most 1 of 5 each (the earlier 5/5 was the workload, not the attack); I expect most of them to show no transition at all. A
+   quiet zone with missed memory-only attacks is the stated trade-off of this design, not a failure of the test.
+4. **Controls unchanged.** For the four control scenarios, ON and OFF reach BORDERLANDS and >= SUSPICIOUS in the same number of runs
+   within 1 of 5 per cell, and no `[JIT] scoped` line appears for them (their processes are not declared).
+5. **Regression set unchanged.** `memory_exploit` and `process_injection` ON and OFF give the same would-contain count (the python
+   test processes are not declared); any difference is a defect.
+6. **Secondary arm:** with tty, ON normal runs of the JIT group reach BORDERLANDS in at most 1 of 5 each and ON exploits do not separate
+   from normal (shell-spawn silent), so the as-shipped dataset cannot show a detection gain.
+
+**Not claimed whatever the outcome:** a detection-rate improvement on JIT scenarios (the claim is a zone that carries information and
+no false containment), anything about runtimes or workloads outside these scenarios, hash-verified identity (path-only here), or
+that exploit-side losses are acceptable in production (that is the operator's call). The set is spent for this configuration after
+one run; infrastructure failures (hang, full disk) are rerun unchanged and logged, never retuned.
