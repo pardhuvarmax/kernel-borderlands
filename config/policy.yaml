@@ -38,10 +38,16 @@ known_destinations: []
 # upload): list the destinations you vouch for in known_destinations before enabling it.
 #   file_min:         tree file-dimension score that counts as secret-file evidence (default 60)
 #   include_loopback: count 127.0.0.0/8 destinations as unvouched (default false; the attack lab sets true)
+#   beacon_needs_context: (default false, works without enabled) make a comm's auto_namespace_on_exfil_beacon
+#                     contain only when the beacon's process tree ALSO shows secret-file evidence (file_min) and the
+#                     beacon's destination is unvouched. The EXFIL_BEACON_SUSPECTED alert is raised either way and
+#                     carries that context; a withheld containment is audited as EXFIL_BEACON_CONTAIN_WITHHELD.
+#                     Design: docs/development/beacon-context-gate-design.md
 exfil_chain:
   enabled: false
   # file_min: 60
   # include_loopback: false
+  # beacon_needs_context: false
 
 # auto_namespace_on_exfil_chain (per-comm, default false, in `policies:` below): with exfil_chain.enabled, apply
 # NAMESPACE containment to a tree flagged EXFIL_CHAIN_SUSPECTED, rooted at that comm. Same opt-in posture as

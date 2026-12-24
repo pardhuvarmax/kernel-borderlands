@@ -21,7 +21,7 @@ func TestShippedPolicyFilesLoad(t *testing.T) {
 		if e.AutoTerminate("postgres") {
 			t.Errorf("%s: postgres auto_terminate must default to false", p)
 		}
-		if c := e.ExfilChain(); c.Enabled || c.IncludeLoopback {
+		if c := e.ExfilChain(); c.Enabled || c.IncludeLoopback || c.BeaconNeedsContext {
 			t.Errorf("%s: exfil_chain must ship disabled with loopback excluded, got %+v", p, c)
 		}
 	}

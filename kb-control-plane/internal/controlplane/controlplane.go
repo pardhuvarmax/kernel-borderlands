@@ -855,6 +855,23 @@ func (cp *ControlPlane) OnNetFlow(msg *ipc.NetFlowMsg) {
 		},
 	}
 
+	// Process context (docs/development/beacon-context-gate-design.md). Only evaluated, and only added to the
+	// alert, when the operator turned beacon_needs_context on, so the default alert is byte-for-byte unchanged.
+	needCtx := false
+	ctxOK := true
+	ctxNote := ""
+	if cfg := cp.exfilChainConfig(); cfg.BeaconNeedsContext {
+		needCtx = true
+		hasFile, fileDim := cp.tree.FileEvidence(msg.PID, cfg.FileMin)
+		unvouched := cp.unvouchedDest(msg.Daddr, cfg)
+		ctxOK = hasFile && unvouched
+		ctxNote = fmt.Sprintf("tree_file_evidence=%v tree_file_dim=%.1f dest_unvouched=%v", hasFile, fileDim, unvouched)
+		alert.Evidence = append(alert.Evidence,
+			fmt.Sprintf("tree_file_evidence=%v", hasFile),
+			fmt.Sprintf("tree_file_dim=%.1f", fileDim),
+			fmt.Sprintf("dest_unvouched=%v", unvouched))
+	}
+
 	if m, matched := findCWPMatch(cp.cwpRegistrySnapshot(), comm); matched {
 		escalated := escalateSeverity(severity)
 		alert.Severity = escalated
@@ -873,6 +890,15 @@ func (cp *ControlPlane) OnNetFlow(msg *ipc.NetFlowMsg) {
 	cp.policyMu.RLock()
 	autoNamespace := cp.policy.AutoNamespaceOnExfilBeacon(comm)
 	cp.policyMu.RUnlock()
+	if autoNamespace && needCtx && !ctxOK {
+		// The comm opted into automatic containment, but the beacon has no corroborating process context: it
+		// matches a heartbeat on timing and nothing else. The alert stands; the enforcement is withheld.
+		log.Printf("[KB] EXFIL_BEACON containment withheld PID=%d COMM=%s (%s)", msg.PID, comm, ctxNote)
+		cp.audit.Log("EXFIL_BEACON_CONTAIN_WITHHELD",
+			fmt.Sprintf("pid=%d comm=%s daddr=%d dport=%d", msg.PID, comm, msg.Daddr, msg.Dport),
+			"SYSTEM_AUTO", ctxNote)
+		return
+	}
 	if autoNamespace {
 		cp.autoContain(msg.PID, comm, pb.ContainmentLevel_NAMESPACE, "exfil:beaconing_detected",
 			"NAMESPACE_CONTAIN", "policy:auto_namespace_on_exfil_beacon=true")

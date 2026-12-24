@@ -60,6 +60,12 @@ type ExfilChainConfig struct {
 	// IncludeLoopback makes loopback destinations count as unvouched. Off by default: a connection to
 	// 127.0.0.0/8 never leaves the host. The attack lab turns it on because every lab destination is loopback.
 	IncludeLoopback bool `yaml:"include_loopback"`
+	// BeaconNeedsContext makes automatic NAMESPACE containment on a beacon alert (a comm's
+	// auto_namespace_on_exfil_beacon) conditional on process context: the beacon's process tree must also show
+	// secret-file evidence (file_min) and the beacon's destination must be unvouched. The alert itself is raised
+	// either way, and carries the context in its evidence. Off by default, and independent of enabled: it uses
+	// file_min and include_loopback but not the chain alert. Design: docs/development/beacon-context-gate-design.md.
+	BeaconNeedsContext bool `yaml:"beacon_needs_context"`
 }
 
 // DefaultExfilChainFileMin is the file-dimension score treated as secret-file evidence when file_min is unset.
