@@ -310,6 +310,39 @@ func (t *treeCache) CheckChain(pid uint32) (bool, ChainEvidence) {
 	return true, ev
 }
 
+// FileEvidence reports, without changing any state, whether the subtree rooted at pid (the process, its live
+// descendants and children that exited within treeExitedTTL) holds file-dimension evidence of at least fileMin,
+// and the highest such score. fileMin <= 0 means "not configured": it always reports false.
+func (t *treeCache) FileEvidence(pid uint32, fileMin float64) (bool, float64) {
+	if fileMin <= 0 {
+		return false, 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	type item struct {
+		pid   uint32
+		depth int
+	}
+	var best float64
+	found := false
+	stack := []item{{pid, 0}}
+	for visited := 0; len(stack) > 0 && visited < treeMaxVisit; visited++ {
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if m, ok := t.nodes[it.pid]; ok && t.live(m, now) && m.file >= fileMin {
+			found = true
+			best = maxf(best, m.file)
+		}
+		if it.depth < treeMaxDepth {
+			for c := range t.children[it.pid] {
+				stack = append(stack, item{c, it.depth + 1})
+			}
+		}
+	}
+	return found, best
+}
+
 // Exit marks a process as gone; its scores keep counting for treeExitedTTL.
 func (t *treeCache) Exit(pid uint32) {
 	t.mu.Lock()

@@ -49,7 +49,10 @@ This is really two separate contracts, not one:
    discussion above at all.
    Other alert types (alert stream only): `EXFIL_BEACON_SUSPECTED` (timing detector) and `EXFIL_CHAIN_SUSPECTED` (tree-level
    secret-file evidence plus a connection to an unvouched destination; disabled unless `policy.yaml` `exfil_chain.enabled`;
-   see `docs/development/exfil-chain-detection-design.md`). Neither changes a zone.
+   see `docs/development/exfil-chain-detection-design.md`). Neither changes a zone. With `policy.yaml`
+   `exfil_chain.beacon_needs_context: true`, `EXFIL_BEACON_SUSPECTED` evidence also carries `tree_file_evidence`,
+   `tree_file_dim` and `dest_unvouched`, and an opted-in comm's automatic containment needs both to hold (audit action
+   `EXFIL_BEACON_CONTAIN_WITHHELD` otherwise); see `docs/development/beacon-context-gate-design.md`.
 
 ## The open question this doc used to end on
 

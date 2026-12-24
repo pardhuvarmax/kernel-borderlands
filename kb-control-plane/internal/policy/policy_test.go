@@ -189,7 +189,7 @@ func TestExfilChainDefaultsAreOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := e.ExfilChain()
-	if c.Enabled || c.IncludeLoopback || c.FileMin != DefaultExfilChainFileMin {
+	if c.Enabled || c.IncludeLoopback || c.BeaconNeedsContext || c.FileMin != DefaultExfilChainFileMin {
 		t.Fatalf("defaults must be disabled, loopback excluded, file_min %v: %+v", DefaultExfilChainFileMin, c)
 	}
 	if e.AutoNamespaceOnExfilChain("anything") {
@@ -206,6 +206,7 @@ func TestExfilChainParsedFromPolicy(t *testing.T) {
   enabled: true
   file_min: 75
   include_loopback: true
+  beacon_needs_context: true
 policies:
   - comm: python3
     auto_namespace_on_exfil_chain: true
@@ -216,7 +217,7 @@ policies:
 		t.Fatal(err)
 	}
 	c := e.ExfilChain()
-	if !c.Enabled || !c.IncludeLoopback || c.FileMin != 75 {
+	if !c.Enabled || !c.IncludeLoopback || !c.BeaconNeedsContext || c.FileMin != 75 {
 		t.Fatalf("not parsed: %+v", c)
 	}
 	if !e.AutoNamespaceOnExfilChain("python3") || e.AutoNamespaceOnExfilChain("tar") {
